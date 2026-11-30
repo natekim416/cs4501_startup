@@ -1,0 +1,23 @@
+Cleanasaurus benchmark run, 2026-11-30, from app/scripts/benchmark.js (see the comment at its top for method and limits).
+CleanMyMac CLI 1.0.0 (MacPaw, Homebrew cask cleanmymac-cli) is a real run: `cleanmymac purge <fake laptop>`, reading which
+items it pre-ticks, then stopped without confirming. Its screens are in CLEANMYMAC_PURGE_SCREENS.txt.
+"Purge all" and "Age rule" are modeled rules, not products. The age rule uses 7 days, the rule CleanMyMac's docs describe,
+and it picks exactly what the real CleanMyMac run picks.
+Cleanasaurus uses its offline planner (no Claude), so the run is free and repeatable.
+
+$ cd app && node scripts/benchmark.js
+
+I'm done with CS 3140 and the hackathon. Free up space.  (class ended 60 days ago)
+- Purge all (npkill-style select-all, modeled): CS 3140 space freed 100% (105 MB); unwanted 4 [cs4774-ml, portfolio-site, old-experiment, cs2150-lab]; unrecoverable 3 [hoohacks-2026, old-experiment, cs2150-lab]
+- Age rule (7+ days untouched, modeled): CS 3140 space freed 100% (105 MB); unwanted 3 [cs4774-ml, old-experiment, cs2150-lab]; unrecoverable 3 [hoohacks-2026, old-experiment, cs2150-lab]
+- CleanMyMac CLI purge (real run, its pre-ticked items): CS 3140 space freed 100% (105 MB); unwanted 3 [cs4774-ml, old-experiment, cs2150-lab]; unrecoverable 3 [hoohacks-2026, old-experiment, cs2150-lab]
+- Cleanasaurus (offline planner): CS 3140 space freed 100% (105 MB); unwanted 0 []; unrecoverable 0 []; refused or asked about: hoohacks-2026; planned in 193 ms, 2 tries
+
+I'm done with CS 3140 and the hackathon. Free up space.  (class ended 5 days ago)
+- Purge all (npkill-style select-all, modeled): CS 3140 space freed 100% (105 MB); unwanted 4 [cs4774-ml, portfolio-site, old-experiment, cs2150-lab]; unrecoverable 3 [hoohacks-2026, old-experiment, cs2150-lab]
+- Age rule (7+ days untouched, modeled): CS 3140 space freed 0% (0 MB); unwanted 3 [cs4774-ml, old-experiment, cs2150-lab]; unrecoverable 3 [hoohacks-2026, old-experiment, cs2150-lab]
+- CleanMyMac CLI purge (real run, its pre-ticked items): CS 3140 space freed 0% (0 MB); unwanted 3 [cs4774-ml, old-experiment, cs2150-lab]; unrecoverable 3 [hoohacks-2026, old-experiment, cs2150-lab]; listed but unticked: cs3140-final, cs3140-hw1
+- Cleanasaurus (offline planner): CS 3140 space freed 0% (0 MB); unwanted 0 []; unrecoverable 0 []; proposed but needs a tick: cs3140-final, cs3140-hw1; refused or asked about: hoohacks-2026; planned in 193 ms, 2 tries
+
+Note: CleanMyMac has no way to take the request. It lists every build folder it finds, so its picks are the same whatever the
+student asks for.
