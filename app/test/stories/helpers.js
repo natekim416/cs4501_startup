@@ -80,4 +80,28 @@ function makePyProject(root, name, { recipe = 'requirements', ageDays = 60, repo
   return dir;
 }
 
-module.exports = { DAY, tmp, write, age, git, gitCommitAll, makeJsProject, makePyProject, LOCKFILES };
+// US-23: a real PDF with one page per entry, each page a line or a list of lines of text.
+function makePdf(file, pages) {
+  const objs = [];
+  objs[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objs[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`;
+  objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  pages.forEach((lines, i) => {
+    const text = [].concat(lines).map((l) => `(${l.replace(/[\\()]/g, (c) => `\\${c}`)}) Tj T*`).join(' ');
+    const stream = `BT /F1 18 Tf 72 720 Td 22 TL ${text} ET`;
+    objs[4 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`;
+    objs[5 + i * 2] = `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`;
+  });
+  let out = '%PDF-1.4\n';
+  const offsets = [];
+  for (let k = 1; k < objs.length; k++) {
+    offsets[k] = Buffer.byteLength(out);
+    out += `${k} 0 obj\n${objs[k]}\nendobj\n`;
+  }
+  const xref = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length}\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return write(file, out);
+}
+
+module.exports = { DAY, tmp, write, age, git, gitCommitAll, makeJsProject, makePyProject, makePdf, LOCKFILES };

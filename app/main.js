@@ -135,6 +135,14 @@ function registerIpc() {
   handle('set-usage', (_e, on) => engine.usage.setEnabled(on));
   handle('go-pro', () => engine.usage.goPro());
   handle('set-local-mode', (_e, on) => ({ notice: engine.setLocalMode(on === true), mode: engine.mode }));
+  // US-23: a refused change (no full path, a NEVER zone) comes back as { error }, and nothing is saved.
+  handle('set-first-page', (_e, folder, on) => {
+    try {
+      return { ...engine.setFirstPage(folder, on === true), profile: profileView() };
+    } catch (err) {
+      return { error: err.message };
+    }
+  });
   handle('export-usage', async () => {
     const res = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('desktop'), 'cleanasaurus-usage-log.jsonl') });
     if (res.canceled || !res.filePath) return null;

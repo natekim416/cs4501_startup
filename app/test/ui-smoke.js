@@ -382,6 +382,18 @@ const STEPS = [
     b.click();
     await __t.waitFor(() => document.querySelector('#mode').textContent !== 'LOCAL', 'badge back');
     return 'ok';`],
+  ['US-23 PDF PAGE 1 is off until the student turns it on for this folder, says once what it reads, and saves both ways', `
+    const b = await __t.waitFor(() => document.querySelector('#firstpage-btn:not([hidden])'), 'PDF PAGE 1 button');
+    if (b.textContent !== 'PDF PAGE 1: OFF') throw new Error('starts as ' + b.textContent);
+    const saved = async () => (await api.init()).profile.firstPageFolders.includes(state.folder);
+    b.click();
+    await __t.waitFor(() => b.textContent === 'PDF PAGE 1: ON' && !document.body.classList.contains('busy'), 'button on');
+    await __t.waitFor(() => /only page 1/i.test(__t.botText()), 'what-it-reads notice');
+    if (!(await saved())) throw new Error('not saved on');
+    b.click();
+    await __t.waitFor(() => b.textContent === 'PDF PAGE 1: OFF' && !document.body.classList.contains('busy'), 'button off');
+    if (await saved()) throw new Error('still saved on');
+    return 'ok';`],
   // Last, so a failure can't strand the other steps on a foreign page. Red-team F15.
   ['SEC: the window cannot be navigated to another page or open new windows, so no other page gets the app API', async ({ win, base }) => {
     const evil = path.join(base, 'evil.html');

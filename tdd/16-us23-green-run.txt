@@ -1,0 +1,41 @@
+US-23 (#24) green run, 2026-11-30 11:16. Branch beta.
+Built: page 1 of PDFs read on this Mac with macOS PDFKit (osascript, no new dependency), a per-folder opt-in saved in the profile (PDF PAGE 1 button), page-1 course codes in offline sorting (School/<code>, or School/Unsorted), and only the course code (never the page text) sent to Claude.
+The last US-23 test (batches and a failed batch) was written after the code, when coverage showed that path untested, so it had no red run.
+
+$ node --import ./test/setup.js --test test/stories/us23-first-page.test.js
+✔ US-23 without opting in, only file names are used (1.068917ms)
+✔ US-23 when opted in, the first page finds the course code and the reason says so (0.255334ms)
+✔ US-23 no course code found means Unsorted or a question (0.059042ms)
+✔ US-23 a term or date on page 1 ("Fall 2025", "May 2026") is not a course code (0.483208ms)
+✔ US-23 only the first page of a real PDF is read (95.590125ms)
+✔ US-23 a broken or missing PDF reads as no text, and the others still read (98.183959ms)
+✔ US-23 the opt-in is per folder, needs a full path, and never covers a NEVER zone (3.59925ms)
+✔ US-23 without opting in, no PDF is opened and a lecture with a useless name is not sorted by class (55.993834ms)
+✔ US-23 when opted in, "Lecture 7.pdf" goes to its class and the reason says what page 1 showed (11.678459ms)
+✔ US-23 when opted in and page 1 has no course code, the PDF goes to School/Unsorted (11.068542ms)
+✔ US-23 opting in for one folder never opens PDFs in another (10.456208ms)
+✔ US-23 turning it on says once what is read, and turning it off is quiet (1.226333ms)
+✔ US-23 Claude gets the course code from page 1, never the page text, and only after opting in (9.020334ms)
+✔ US-23 end to end on a real PDF: opted in, the lecture lands in its class (111.24575ms)
+✔ US-23 reading goes in batches of full paths, and a batch that fails or times out reads as no text (0.324709ms)
+ℹ tests 15
+ℹ pass 15
+ℹ fail 0
+
+$ npm run test:coverage   (the full suite; the summary lines)
+ℹ tests 242
+ℹ pass 242
+ℹ fail 0
+ℹ todo 0
+ℹ  first-page.js     | 100.00 |    92.59 |   90.00 | 
+ℹ all files          |  97.57 |    91.91 |   96.21 | 
+
+$ npm run test:todos
+0 todo tests are red, as expected.
+
+$ npm run test:ui   (the last 3 steps and the summary; all 36 steps passed)
+✔ US-20 LOCAL turns on local mode: the badge says LOCAL and the app explains the trade-off once  (ok)
+✔ US-23 PDF PAGE 1 is off until the student turns it on for this folder, says once what it reads, and saves both ways  (ok)
+✔ SEC: the window cannot be navigated to another page or open new windows, so no other page gets the app API  (blocked)
+
+UI smoke test passed (36 steps)

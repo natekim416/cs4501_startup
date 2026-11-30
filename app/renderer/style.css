@@ -139,6 +139,9 @@ button { font: inherit; cursor: pointer; }
 .btn-primary { background: var(--mint); }
 .btn-pink { background: var(--pink); }
 .btn:disabled { opacity: 0.5; cursor: default; }
+/* US-23: PDF PAGE 1 sits under SELECT FOLDER and turns mint when on. */
+#firstpage-btn { margin-top: 8px; }
+#firstpage-btn.on { background: var(--mint); }
 .card .btn { box-shadow: 4px 4px 0 var(--ink); }
 
 /* ---------- Composer ---------- */

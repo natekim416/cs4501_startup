@@ -71,6 +71,7 @@ Rules:
 - Never propose any action inside a folder listed in protected_projects (names, or patterns like capstone-*). The user asked to always keep them, and the validator will reject it.
 - Don't propose deleting anything in a project with uncommitted: true or last_changed_days under 30 unless the user named that project; the validator will reject it anyway.
 - If the user says which classes or projects they're done with, delete only artifacts from those projects (use the "projects" list; course codes like "CS 3140" match folder names like cs3140-hw1). Put the project name at the start of each reason. If you can't tell which projects they mean, ask with the candidate projects as options instead of guessing.
+- A file with first_page_course is a PDF whose first page the app read on this Mac because the user opted in: it's the course code printed there, and "none" means page 1 had no course code. When sorting school files, treat it like a course code in the file name (move the file to School/CS2150 for "CS 2150") and start the reason with "course code on page 1: CS 2150". Put a "none" file in School/Unsorted, or ask.
 - If something is ambiguous or unusual (files that look like versions of each other, a request that could mean two things), do not guess: add a question with 2-4 short options and leave those files alone.
 - If you receive validator errors, fix exactly those problems and return the full corrected plan.`;
 
@@ -90,6 +91,8 @@ function summarizeScan(scan, findings, profile, dev = [], caches = [], trashItem
     size: f.size,
     modified: f.modified.slice(0, 10),
     duplicate_group: dupIndex.get(f.path) || null,
+    // US-23: only the course code page 1 gave, never the page's text, and only for opted-in folders.
+    ...(f.firstPage && { first_page_course: f.firstPage.course === 'Unsorted' ? 'none' : f.firstPage.course.replace(/^([A-Z]+)(\d+)$/, '$1 $2') }),
   }));
   return {
     folder: scan.root,
@@ -308,10 +311,15 @@ function demoPlan({ request, scan, dev = [], caches = [], trashItems = [], xcode
     for (const f of scan.files) {
       if (gone.has(f.path) || versionFiles.has(f.path) || f.isBundle || guarded(f.path)) continue;
       if (path.dirname(f.path) !== scan.root) continue; // only tidy the top level
-      const hit = f.name.match(COURSE);
+      // US-23: the engine read page 1 only for an opted-in PDF whose name doesn't say the class, so page 1
+      // decides. With no code there, a school request puts it in School/Unsorted; a general tidy-up files it by type.
+      const page = f.firstPage && (f.firstPage.course !== 'Unsorted' || sortSchool) ? f.firstPage : null;
+      const hit = f.firstPage ? null : f.name.match(COURSE);
       const course = hit && !CAMERA.test(hit[1]) ? hit : null;
       let dir = null;
-      if (course && (sortSchool || sortAll)) {
+      if (page) {
+        dir = path.join(root, 'School', page.course);
+      } else if (course && (sortSchool || sortAll)) {
         dir = path.join(root, 'School', `${course[1].toUpperCase()}${course[2]}`);
       } else if (sortAll) {
         const cat = CATEGORIES.find(([, exts]) => exts.includes(f.ext));
@@ -319,7 +327,7 @@ function demoPlan({ request, scan, dev = [], caches = [], trashItems = [], xcode
       }
       if (!dir) continue;
       ensureDir(dir);
-      add({ op: 'move', path: f.path, dest: dir, reason: course ? `Matches class ${course[1].toUpperCase()} ${course[2]}` : `${path.basename(dir)} file` });
+      add({ op: 'move', path: f.path, dest: dir, reason: page ? page.reason : course ? `Matches class ${course[1].toUpperCase()} ${course[2]}` : `${path.basename(dir)} file` });
     }
   }
   // The engine adds "(User picked …)" to the request after a question; that's internal, not for the reply (U14).

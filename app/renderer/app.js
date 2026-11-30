@@ -1,7 +1,7 @@
 // UI logic. Talks to the backend only through window.api (see preload.js).
 const $ = (sel) => document.querySelector(sel);
 const chat = $('#chat');
-const state = { folder: null, freed: 0, home: '', currentCard: null };
+const state = { folder: null, freed: 0, home: '', currentCard: null, firstPageFolders: [] };
 
 const OP_LABEL = { mkdir: 'NEW FOLDER', move: 'MOVE', rename: 'RENAME', trash_duplicate: 'DUPLICATE', quarantine: 'QUARANTINE', delete_rebuildable: 'REBUILDABLE', clear_cache: 'CACHE', delete_from_trash: 'PERMANENT', remove_simulator: 'SIMULATOR' , remove_docker: 'DOCKER' };
 // US-08: "simulator:com.apple.CoreSimulator.SimRuntime.iOS-16-0" -> "iOS 16.0 simulator"
@@ -74,6 +74,8 @@ function attach(node) {
 
 function renderProfile(profile) {
   state.home = profile.home;
+  state.firstPageFolders = profile.firstPageFolders || [];
+  renderFirstPage();
   $('#zones').replaceChildren(
     ...profile.zones
       .slice()
@@ -252,6 +254,7 @@ async function useFolder(folder) {
   $('#folder-path').textContent = short(folder);
   state.folder = folder;
   $('#zone-add').hidden = false;
+  renderFirstPage();
   document.body.classList.add('busy');
   const info = await api.scan(folder);
   document.body.classList.remove('busy');
@@ -262,6 +265,7 @@ async function useFolder(folder) {
   if (info.duplicateGroups) text += `\nFound ${info.duplicateGroups} ${info.duplicateGroups === 1 ? 'set' : 'sets'} of duplicates wasting ${formatBytes(info.duplicateBytes)}.`;
   if (info.findings.length) text += `\n${info.findings.length} file(s) look suspicious: ${info.findings.map((f) => f.name).join(', ')}.`;
   if (info.zone === 'never') text += `\nHeads up: this folder is in a NEVER zone (${info.zoneReason}), so I won't touch it.`;
+  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (PDF PAGE 1 is on here).`;
   text += '\nWhat should I do?';
   botSay(text);
   // US-17: once per semester, offer a sweep of class projects. Accepting it is an ordinary request.
@@ -568,6 +572,32 @@ $('#local-btn').addEventListener('click', async () => {
   const res = await api.setLocalMode(on);
   setMode(res.mode);
   if (res.notice) botSay(res.notice);
+});
+
+// US-23: PDF PAGE 1 lets the app read page 1 of PDFs in the selected folder to find course codes. Off until turned on.
+function renderFirstPage() {
+  const b = $('#firstpage-btn');
+  b.hidden = !state.folder;
+  const on = Boolean(state.folder) && state.firstPageFolders.includes(state.folder);
+  b.classList.toggle('on', on);
+  b.textContent = on ? 'PDF PAGE 1: ON' : 'PDF PAGE 1: OFF';
+}
+
+$('#firstpage-btn').addEventListener('click', async () => {
+  if (!state.folder || isBusy()) return;
+  const on = !state.firstPageFolders.includes(state.folder);
+  document.body.classList.add('busy');
+  const res = await api.setFirstPage(state.folder, on);
+  document.body.classList.remove('busy');
+  if (res.error) {
+    botSay(`I didn't change it: ${res.error}`);
+    return;
+  }
+  // Plans on screen were made with the old setting, so they can't be approved any more.
+  retirePlans();
+  renderProfile(res.profile);
+  if (res.notice) botSay(res.notice);
+  await useFolder(state.folder);
 });
 
 // US-21: the "Go Pro" fake door.

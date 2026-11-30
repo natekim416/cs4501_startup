@@ -18,6 +18,7 @@ const { makePlan, batches, mergeBatchPlans, localModeNotice, MAX_FILES_IN_PROMPT
 const { sweepOffer, lastSemesterEnd } = require('./semester');
 const { Executor } = require('./executor');
 const { Profile, protectName } = require('./profile');
+const { courseFor, courseInName, readFirstPages, firstPageNotice } = require('./first-page');
 const { UsageLog } = require('./usage-log');
 
 const MAX_ATTEMPTS = 3;
@@ -58,10 +59,16 @@ function withTimeout(promise, ms) {
 }
 
 const MAX_ACTIONS_PER_PLAN = 500;
+// US-23: at most this many PDFs are opened per scan.
+const MAX_FIRST_PAGES = 400;
 
 class Engine {
-  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 90000, dockerRun = null } = {}) {
+  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 90000, dockerRun = null, readPdfPages = readFirstPages } = {}) {
     this.planTimeoutMs = planTimeoutMs;
+    // US-23: reads page 1 of PDFs in opted-in folders. Tests pass a fake. Results are kept per file, so a
+    // rescan doesn't reopen a PDF that hasn't changed.
+    this.readPdfPages = readPdfPages;
+    this.firstPages = new Map();
     this.llmClient = llmClient;
     this.dataDir = dataDir;
     this.home = home;
@@ -109,6 +116,39 @@ class Engine {
     return this.apiKey || this.llmClient ? localModeNotice() : "You're already offline (no API key), so nothing leaves your laptop. Local mode keeps it that way.";
   }
 
+  // US-23: turn page-1 reading on or off for a folder. Returns the one-time notice, or null after that.
+  setFirstPage(folder, on) {
+    this.profile.setFirstPage(folder, on === true);
+    const first = on === true && !this.profile.data.firstPageExplained;
+    if (first) {
+      this.profile.data.firstPageExplained = true;
+      this.profile.save();
+    }
+    return { notice: first ? firstPageNotice() : null };
+  }
+
+  // US-23: for PDFs whose names don't say the class, in folders the student opted in, read page 1 and keep
+  // only the course it names (file.firstPage). Returns how many PDFs have a page-1 result.
+  readFirstPagesFor(files) {
+    const want = files
+      .filter((f) => f.ext === '.pdf' && !f.isBundle && !courseInName(f.name) && this.profile.readsFirstPage(f.path))
+      .slice(0, MAX_FIRST_PAGES);
+    const stamp = (f) => `${f.size}:${f.modified}`;
+    const fresh = want.filter((f) => !this.firstPages.has(f.path) || this.firstPages.get(f.path).stamp !== stamp(f));
+    if (fresh.length) {
+      const texts = this.readPdfPages(fresh.map((f) => f.path));
+      fresh.forEach((f, i) => {
+        const { course, reason } = courseFor({ name: f.name, firstPage: (texts && texts[i]) || '' }, { optIn: true });
+        this.firstPages.set(f.path, { stamp: stamp(f), course, reason });
+      });
+    }
+    for (const f of want) {
+      const { course, reason } = this.firstPages.get(f.path);
+      f.firstPage = { course, reason };
+    }
+    return want.length;
+  }
+
   // US-17: once per semester, after it ends, offer a sweep of class projects already quiet before the end.
   sweepOffer() {
     const end = this.profile.data.semesterEnd || lastSemesterEnd();
@@ -149,6 +189,7 @@ class Engine {
   scanFolder(folder) {
     this.folder = folder;
     this.snapshot = scan(folder);
+    const firstPagesRead = this.readFirstPagesFor(this.snapshot.files);
     this.dev = findArtifacts(folder);
     this.caches = toolCaches(this.home);
     this.xcode = this.findXcode();
@@ -175,6 +216,7 @@ class Engine {
       unknownApps: this.unknownApps.map((f) => ({ name: f.name, label: f.label })),
       zone: this.profile.zoneFor(folder),
       zoneReason: this.profile.zoneInfo(folder).reason,
+      firstPagesRead,
     };
   }
 

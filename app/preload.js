@@ -25,5 +25,6 @@ contextBridge.exposeInMainWorld('api', {
   onUsage: (fn) => ipcRenderer.on('usage', (_e, status) => fn(status)),
   goPro: () => ipcRenderer.invoke('go-pro'),
   setLocalMode: (on) => ipcRenderer.invoke('set-local-mode', on),
+  setFirstPage: (folder, on) => ipcRenderer.invoke('set-first-page', folder, on),
   onStorageWatch: (fn) => ipcRenderer.on('storage-watch', (_e, n) => fn(n)),
 });

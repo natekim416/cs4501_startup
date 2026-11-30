@@ -25,6 +25,8 @@ const DEFAULT_PROFILE = {
   protected: [],
   // null until the user answers, then true or false. See usage-log.js.
   usageLogging: null,
+  // US-23: folders where the student let the app read page 1 of PDFs to find course codes. Off everywhere at first.
+  firstPageFolders: [],
 };
 
 class Profile {
@@ -121,6 +123,27 @@ class Profile {
   forget(preference) {
     this.data.preferences = this.data.preferences.filter((p) => p !== preference);
     this.save();
+  }
+
+  // US-23: turns page-1 reading on or off for one folder. Never for a NEVER zone, since its files aren't opened.
+  setFirstPage(folder, on) {
+    if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('Reading page 1 needs the full path of a folder.');
+    if (on && (this.isLocked(folder) || this.zoneFor(folder) === 'never')) throw new Error(`${folder} is in a NEVER zone, so I won't open its files.`);
+    const list = this.firstPageFolders().filter((f) => path.resolve(f) !== path.resolve(folder));
+    if (on) list.push(folder);
+    this.data.firstPageFolders = list;
+    this.save();
+  }
+
+  // True if the student opted in for a folder that holds target, and target isn't in a NEVER zone.
+  readsFirstPage(target) {
+    const inside = this.firstPageFolders().some((f) => within(path.resolve(target), path.resolve(f)) || within(realPath(target), realPath(f)));
+    return inside && this.zoneFor(target) !== 'never';
+  }
+
+  firstPageFolders() {
+    const list = this.data.firstPageFolders;
+    return Array.isArray(list) ? list.filter((f) => typeof f === 'string' && path.isAbsolute(f)) : [];
   }
 
   // US-04: protect a project in every later plan. The validator enforces it, not the LLM.

@@ -330,6 +330,8 @@ Each story lists **Priority · Size · Status · Requirements · Evidence**.
 
 **As a** student whose lecture files have useless names, **I want** to let the app read the first page of a PDF to find its course code, **so that** "Lecture 7.pdf" lands in the right class.
 
+*Status: built (tests in `app/test/stories/us23-first-page.test.js` and the UI step "PDF PAGE 1…"). It's off until the student presses PDF PAGE 1 for a folder. Page 1 is read on the Mac with macOS PDFKit, and only the course code it finds is kept: Claude gets that code, never the page's text.*
+
 - **Given** I haven't opted in, **then** only file names are used, as they are today.
 - **Given** I opt in for PDFs in Downloads, **then** only the first page's text is read, and the reason shows what was found ("course code on page 1: CS 2150").
 - **Given** no course code is found, **then** the file goes to Unsorted, or the dino asks.
@@ -429,7 +431,7 @@ These came up in the sessions. We're saying no for now on purpose.
 
 ## 6. Release plan
 
-**Where we are (Nov 13, Beta):** every story is built except US-23, whose course-code logic is built and tested but isn't wired to read PDFs yet. The Beta also hardened the app through three internal red-team rounds and a usability pass (see [docs/REDTEAM_WALKTHROUGH.md](../docs/REDTEAM_WALKTHROUGH.md) and [tdd/README.md](../tdd/README.md)). **Next:** run the pivot test: 20 CS students from outside our friend group, using the app unsupervised, measured against the KPIs in [§7](#pivot-test-kpi--stories-it-depends-on).
+**Where we are (Nov 13, Beta):** every story is built. US-23, partial at the Beta merge, was finished on Nov 30: the app now reads page 1 of PDFs in folders the student opts in. The Beta also hardened the app through three internal red-team rounds and a usability pass (see [docs/REDTEAM_WALKTHROUGH.md](../docs/REDTEAM_WALKTHROUGH.md) and [tdd/README.md](../tdd/README.md)). **Next:** run the pivot test: 20 CS students from outside our friend group, using the app unsupervised, measured against the KPIs in [§7](#pivot-test-kpi--stories-it-depends-on).
 
 | Priority | Stories | Points |
 |---|---|---|
