@@ -5,6 +5,9 @@ const os = require('os');
 const path = require('path');
 
 const HOME = os.homedir();
+const ZONES = ['free', 'ask', 'never'];
+// FEAT-01: macOS and its apps need these, so they're always NEVER, and so is everything inside them.
+const LOCKED = [path.join(HOME, 'Library'), '/System', '/Applications'];
 
 const DEFAULT_PROFILE = {
   zones: [
@@ -18,8 +21,12 @@ const DEFAULT_PROFILE = {
   // Where organized files are allowed to end up. Empty means "inside the folder being cleaned".
   targetPlan: { destRoots: [], notes: '' },
   preferences: [],
+  // US-04: projects to always keep, by folder name or a pattern like capstone-*. Shown in DINO MEMORY.
+  protected: [],
   // null until the user answers, then true or false. See usage-log.js.
   usageLogging: null,
+  // US-23: folders where the student let the app read page 1 of PDFs to find course codes. Off everywhere at first.
+  firstPageFolders: [],
 };
 
 class Profile {
@@ -28,8 +35,10 @@ class Profile {
     this.data = structuredClone(DEFAULT_PROFILE);
     try {
       this.data = { ...this.data, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
-    } catch {
-      // First run: keep the defaults.
+    } catch (err) {
+      // First run: keep the defaults. A file that exists but can't be read means settings like local mode
+      // are unknown, so the engine fails closed (round 3 F7).
+      if (err.code !== 'ENOENT') this.corrupt = true;
     }
   }
 
@@ -44,27 +53,64 @@ class Profile {
 
   // The most specific matching zone wins. Anything inside a code project (git repo) is never touched,
   // except that the rebuild proof may check a project's build folders (ignoreRepos).
+  // A path is checked both as written and where it really leads (symlinks followed), and the stricter
+  // zone wins, so a link can't carry a file into a NEVER zone (red-team F4). On macOS the disk ignores
+  // letter case, so ~/library is ~/Library (F5).
   zoneInfo(target, { ignoreRepos = false } = {}) {
     const resolved = path.resolve(target);
     const repo = !ignoreRepos && gitRepoRoot(resolved);
     if (repo) return { zone: 'never', reason: `inside the code project ${repo}` };
-    let best = null;
-    for (const z of this.data.zones) {
-      const root = path.resolve(z.path);
-      if (resolved === root || resolved.startsWith(root + path.sep)) {
-        if (!best || root.length > best.root.length) best = { root, zone: z.zone };
+    let worst = null;
+    for (const p of new Set([resolved, realPath(resolved)])) {
+      let best = null;
+      for (const z of this.data.zones) {
+        // A zone matches by its path as saved or where it really leads (on macOS /var is /private/var).
+        const root = [path.resolve(z.path), realPath(z.path)].find((r) => within(p, r));
+        if (root && (!best || root.length > best.root.length)) best = { root, zone: z.zone };
       }
+      const info = best ? { zone: best.zone, reason: `zone set for ${best.root}` } : { zone: 'ask', reason: 'no zone set, so I ask first' };
+      if (!worst || ZONES.indexOf(info.zone) > ZONES.indexOf(worst.zone)) worst = info;
     }
-    return best ? { zone: best.zone, reason: `zone set for ${best.root}` } : { zone: 'ask', reason: 'no zone set, so I ask first' };
+    return worst;
   }
 
+  // Used by the "This folder" buttons: adds a zone for a folder, or replaces the one it has.
   setZone(zonePath, zone) {
+    this.checkZone(zonePath, zone);
     this.data.zones = this.data.zones.filter((z) => path.resolve(z.path) !== path.resolve(zonePath));
     this.data.zones.push({ path: zonePath, zone });
     this.save();
   }
 
+  // FEAT-01: changes a zone already in the list, in place. Returns the old and new zone.
+  changeZone(zonePath, zone) {
+    const entry = typeof zonePath === 'string' && this.data.zones.find((z) => path.resolve(z.path) === path.resolve(zonePath));
+    if (!entry) throw new Error(`${zonePath} isn't in your zones list.`);
+    this.checkZone(zonePath, zone);
+    const from = entry.zone;
+    entry.zone = zone;
+    this.save();
+    return { from, to: zone };
+  }
+
+  // The rules every zone change must pass, whatever the page asks for.
+  checkZone(zonePath, zone) {
+    if (!ZONES.includes(zone)) throw new Error(`"${zone}" isn't a zone. Use free, ask, or never.`);
+    if (typeof zonePath !== 'string' || !path.isAbsolute(zonePath)) throw new Error('A zone needs the full path of a folder.');
+    if (zone !== 'never' && this.isLocked(zonePath)) throw new Error(`${zonePath} is a macOS folder, so it always stays NEVER.`);
+  }
+
+  // True for a locked macOS folder, anything inside one, or a link that leads into one.
+  isLocked(target) {
+    return [path.resolve(target), realPath(target)].some((p) => LOCKED.some((root) => within(p, root) || within(p, realPath(root))));
+  }
+
   setTargetPlan(targetPlan) {
+    // Organized files may only go to real, full paths outside NEVER zones (red-team note on set-target).
+    for (const root of (targetPlan && targetPlan.destRoots) || []) {
+      if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('The target plan needs the full path of a folder.');
+      if (this.isLocked(root) || this.zoneFor(root) === 'never') throw new Error(`${root} is in a NEVER zone, so files can't be organized into it.`);
+    }
     this.data.targetPlan = { ...this.data.targetPlan, ...targetPlan };
     this.save();
   }
@@ -78,6 +124,70 @@ class Profile {
     this.data.preferences = this.data.preferences.filter((p) => p !== preference);
     this.save();
   }
+
+  // US-23: turns page-1 reading on or off for one folder. Never for a NEVER zone, since its files aren't opened.
+  setFirstPage(folder, on) {
+    if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('Reading page 1 needs the full path of a folder.');
+    if (on && (this.isLocked(folder) || this.zoneFor(folder) === 'never')) throw new Error(`${folder} is in a NEVER zone, so I won't open its files.`);
+    const list = this.firstPageFolders().filter((f) => path.resolve(f) !== path.resolve(folder));
+    if (on) list.push(folder);
+    this.data.firstPageFolders = list;
+    this.save();
+  }
+
+  // True if the student opted in for a folder that holds target, and target isn't in a NEVER zone.
+  readsFirstPage(target) {
+    const inside = this.firstPageFolders().some((f) => within(path.resolve(target), path.resolve(f)) || within(realPath(target), realPath(f)));
+    return inside && this.zoneFor(target) !== 'never';
+  }
+
+  firstPageFolders() {
+    const list = this.data.firstPageFolders;
+    return Array.isArray(list) ? list.filter((f) => typeof f === 'string' && path.isAbsolute(f)) : [];
+  }
+
+  // US-04: protect a project in every later plan. The validator enforces it, not the LLM.
+  protect(name) {
+    const clean = protectName(name);
+    if (!this.data.protected.includes(clean)) this.data.protected.push(clean);
+    this.save();
+    return clean;
+  }
+
+  unprotect(name) {
+    this.data.protected = this.data.protected.filter((p) => p !== name);
+    this.save();
+  }
+
+  // The saved name or pattern that protects a folder called `name`, or null. Like macOS, it ignores case.
+  protectedPattern(name) {
+    return (this.data.protected || []).find((p) => globMatch(p, name)) || null;
+  }
+
+  // The protected folder that `target` is in, checking it and each parent up to the scanned folder.
+  protectedBy(target, root) {
+    const top = path.resolve(root);
+    for (let dir = path.resolve(target); dir === top || dir.startsWith(top + path.sep); dir = path.dirname(dir)) {
+      const pattern = this.protectedPattern(path.basename(dir));
+      if (pattern) return { project: path.basename(dir), pattern };
+      if (dir === top) break;
+    }
+    return null;
+  }
+}
+
+// A protection is a folder name or a pattern with *, never a path.
+function protectName(name) {
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean || /[/\\]/.test(clean) || clean === '.' || clean === '..') {
+    throw new Error(`"${name}" isn't a project name. Use a folder name like capstone-team7, or a pattern like capstone-*.`);
+  }
+  return clean;
+}
+
+function globMatch(pattern, name) {
+  const re = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+  return new RegExp(`^${re}$`, 'i').test(name);
 }
 
 // Returns the repo folder if target is inside a code project. A repo at the home folder
@@ -92,4 +202,25 @@ function gitRepoRoot(target) {
   return null;
 }
 
-module.exports = { Profile, DEFAULT_PROFILE };
+// Where a path really leads, following links. For a folder that doesn't exist yet, the nearest
+// existing parent is resolved and the rest is added back, so a link can't hide where it ends up.
+function realPath(target) {
+  const resolved = path.resolve(target);
+  for (let dir = resolved; ; dir = path.dirname(dir)) {
+    try {
+      return path.join(fs.realpathSync(dir), path.relative(dir, resolved));
+    } catch {
+      if (dir === path.dirname(dir)) return resolved;
+    }
+  }
+}
+
+// True if p is root or inside it. APFS on macOS ignores letter case by default, so compare that way there.
+function within(p, root) {
+  const fold = process.platform === 'darwin' ? (s) => s.toLowerCase() : (s) => s;
+  const a = fold(p);
+  const b = fold(root);
+  return a === b || a.startsWith(b + path.sep);
+}
+
+module.exports = { Profile, DEFAULT_PROFILE, protectName, realPath, within };

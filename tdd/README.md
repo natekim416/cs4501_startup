@@ -8,13 +8,13 @@
 
 | Metric | Value | How it's measured |
 |---|---|---|
-| User stories | **29** | [USER_STORIES.md](../requirements/USER_STORIES.md) §4 |
-| GitHub issues logged vs. closed | **29 logged, 18 closed** (6 built in the MVP, 12 built in the Alpha). #2 is open as partial: its Xcode/Docker/ML totals wait for US-08–10 | `gh issue list`; §3 |
-| Automated tests | **129** unit and integration tests, plus a **14-step** end-to-end UI test, plus **5 live tests against the real Claude API** (`npm run test:live`, kept out of `npm test` because they need a key and cost API calls). **93 of the 129 were written before the code they test.** 25 came with the MVP's code, 6 (LLM-1…6) cover the planner that already existed, and 5 (REG-1…4 and one US-03 test) came with or after their fix | `npm test`, `npm run test:ui`, commit history |
-| Average tests per issue | **4.4** overall (129 / 29). Every issue has **at least 2 tests mapped to it** in §3 | Shared files (`engine.test.js`, `minimal.test.js`) cover several built stories |
-| Pass rate | **100% of runnable tests (101/101)**. Live Claude tests: **5/5** on the first run (Nov 4, [`06-live-claude-run.txt`](06-live-claude-run.txt)). Counting every test: **78% (101/129)**. The other 28 (22%) are written for stories not built yet and run as `todo`; CI fails if any of them starts passing (`npm run test:todos`) | [`05-green-run.txt`](05-green-run.txt), [`06-live-claude-run.txt`](06-live-claude-run.txt) |
-| Line coverage (`backend/` only) | **96.0%** lines, **90.4%** branches, 93.8% functions | `npm run test:coverage`, [`04-coverage.txt`](04-coverage.txt). Varies by about ±0.1% between runs (timing-dependent branches). Test files and scripts are excluded. The UI (renderer, main) is exercised by the end-to-end test but not measured |
-| AI-generated vs. refined | **100% AI-generated** (129 tests + 5 live tests + 14 UI steps). **25 tests added or changed because of review**, every one listed in §5 (rows 1–19). **0 refined by a team member so far** | Commit history; §5 |
+| User stories | **30** (US-30, emptying the Trash, was added in the Beta; its GitHub issue is still to be filed) | [USER_STORIES.md](../requirements/USER_STORIES.md) §4 |
+| GitHub issues logged vs. closed | **29 logged, 28 closed** after the Beta merge. #24 (US-23 first-page sorting) was partial at the merge; it was finished on `beta` on Nov 30 (PDF reading, the opt-in, and sorting) and can be closed | `gh issue list`; §3 |
+| Automated tests | **242** unit and integration tests, plus a **36-step** end-to-end UI test, plus **13 live tests against the real Claude API** (`npm run test:live`, kept out of `npm test` because they need a key and cost API calls). Every Beta story's tests were switched on or written before its code, and every red-team and usability finding got a failing test before its fix | `npm test`, `npm run test:ui`, commit history |
+| Average tests per issue | **8.1** per story (242 / 30). Every story has **at least 2 tests** | Shared files (`engine.test.js`, `minimal.test.js`) cover several built stories |
+| Pass rate | **100% (242/242)**, with **0 todo** left: every story now has running tests. Live Claude tests: **11/13** on the Beta run ([`07-live-claude-run.txt`](07-live-claude-run.txt)); LIVE-8 passed on rerun (it failed during a laptop sleep), and LIVE-11 couldn't finish because the API account ran out of credit | [`05-green-run.txt`](05-green-run.txt), [`07-live-claude-run.txt`](07-live-claude-run.txt) |
+| Line coverage (`backend/` only) | **97.6%** lines, **91.9%** branches, 96.2% functions | `npm run test:coverage`, [`04-coverage.txt`](04-coverage.txt). Test files and scripts are excluded; tests run with a throwaway HOME (`test/setup.js`) |
+| AI-generated vs. refined | **All drafted by Claude.** Beyond the 25 tests changed after the Alpha review, the Beta added tests from three red-team rounds (SEC, STATE, INPUT, R3) and a usability pass playing a CS student (U, N); each finding failed first. **0 tests hand-edited by a team member so far** | Commit history; §5 |
 
 ## 2. How we ran it, and what the history actually shows
 
@@ -56,6 +56,11 @@
 | `9f87272` → `53542fb` | "But keep …" and no-match questions | 🔴 2 fail → 🟢 |
 | round-3 tests → `e365edc` | Negation, keep-first, exact answers, scan root (REG-5) | 🔴 3 fail → 🟢 101/101 |
 | `5932552` | LIVE-1…5 against the real Claude, written before any live run | ⏭ skipped without a key → 🟢 5/5 with a key (no red phase) |
+| FEAT-01 (#41) | Changing a zone from the zones panel: 6 tests in `test/feat01-change-zone.test.js` and 5 UI steps, written before any code ([`07-feat01-red-run.txt`](07-feat01-red-run.txt)), then `profile.changeZone`, the macOS-folder lock, and the picker ([`08-feat01-green-run.txt`](08-feat01-green-run.txt)) | 🔴 6 fail (3 on real checks; 3 on "changeZone is not a function", a weak red) and UI step 16 fails → 🟢 117/117 runnable, UI 20/20 |
+| US-04 (#5), branch `us-04-protect-projects` from `beta` | The 3 todo tests switched on, 7 tests and 3 UI steps added, all before any code ([`09-us04-red-run.txt`](09-us04-red-run.txt)); then saved protections, "always keep" in chat, the project checklist, and the validator check ([`10-us04-green-run.txt`](10-us04-green-run.txt)). 4 more tests were added after the code to cover parts nothing tested; each was shown to fail with its code taken out (9 of 9 caught) | 🔴 10 fail (6 on real checks; 4 on "protect is not a function", a weak red) and UI step 16 fails → 🟢 125/125 runnable, UI 18/18 |
+| US-08 (#9), branch `us-08-xcode-cleanup` from `beta` (after #42 and #43 merged) | The 3 todo tests switched on, 7 tests and 1 UI step added, all before any code ([`11-us08-red-run.txt`](11-us08-red-run.txt)); then `backend/ecosystems/xcode.js`, the validator opening only the exact Xcode items in `~/Library`, the `remove_simulator` action, and undo notes ([`12-us08-green-run.txt`](12-us08-green-run.txt)). A removal check first missed 3 guards, so 1 test and 2 stronger assertions were added after the code; it then caught 18/18. The simulator commands ran only against fake `simctl` output: this Mac has no Xcode | 🔴 11 fail (7 on real checks; 4 on "Cannot find module", a weak red) and UI step 24 fails → 🟢 143/143 runnable, UI 24/24 |
+| REG-8, branch `fix-library-caches` from `beta` | Found while building US-08: the Yarn and pnpm caches live in `~/Library`, which is always NEVER, so the validator refused them before checking they were known caches. The US-06 tests used a home folder with no zones, so they missed it. One test in `regressions.test.js`, written before the fix ([`13-reg08-red-run.txt`](13-reg08-red-run.txt)); then known caches are matched by exact path before the zone check ([`14-reg08-green-run.txt`](14-reg08-green-run.txt)). A removal check caught 3/3 | 🔴 1 fail → 🟢 132/132 runnable, UI 23/23 |
+| US-23 (#24), on `beta` | 11 tests and 1 UI step added to the 3 that already passed, all before any code ([`15-us23-red-run.txt`](15-us23-red-run.txt)). 10 failed: 9 on "is not a function" (a weak red) and 1 on a real assertion ("Fall 2025" was taken as a course code). Then page 1 read with macOS PDFKit, the per-folder opt-in, sorting into School/<code> or School/Unsorted, and only the course code sent to Claude ([`16-us23-green-run.txt`](16-us23-green-run.txt)). One more test (a failed batch) was written after the code, when coverage showed that path untested | 🔴 10 fail and UI step 35 fails → 🟢 242/242, UI 36/36 |
 
 ## 3. Every GitHub issue and its tests
 
@@ -64,11 +69,11 @@
 | #2 | US-01 Storage breakdown | Must | `us01-storage-breakdown.test.js` (5: 4 pass, 1 todo) | 🟡 partial: JS/Python totals, top projects, blocked folders work; Xcode/Docker/ML totals wait for US-08–10 |
 | #3 | US-02 Label rebuildable vs. not | Must | `us02-labels.test.js` (5) | 🟢 pass |
 | #4 | US-03 Clean by intent | Must | `us03-clean-by-intent.test.js` (10), LLM-7, REG-3, REG-4, REG-5 | 🟢 pass  |
-| #5 | US-04 Protect projects | Must | `us04-protect-projects.test.js` (3) | 🔴 todo |
+| #5 | US-04 Protect projects | Must | `us04-protect-projects.test.js` (14), UI steps 21–23 | 🟢 pass (merged into `beta` in #43) |
 | #6 | US-05 Rebuild proof | Must | `us05-rebuild-proof.test.js` (12) | 🟢 pass |
 | #7 | US-06 JavaScript packages | Must | `us06-javascript.test.js` (7) | 🟢 pass; caches now offered in plans  |
 | #8 | US-07 Python environments | Must | `us07-python.test.js` (6) | 🟢 pass; conda export wired into plans  |
-| #9 | US-08 Xcode | Must | `us08-xcode.test.js` (3) | 🔴 todo |
+| #9 | US-08 Xcode | Must | `us08-xcode.test.js` (12), UI step 24 | 🟢 pass (on `us-08-xcode-cleanup`, not merged yet; simulator removal not tried on a real Xcode) |
 | #10 | US-09 Docker | Must | `us09-docker.test.js` (4) | 🔴 todo |
 | #11 | US-10 ML caches | Must | `us10-ml-caches.test.js` (3) | 🔴 todo |
 | #12 | US-11 Validator reasons | Must | `us11-validator-reasons.test.js` (3), `llm-planner.test.js` LLM-2, LLM-3 | 🟢 pass |
@@ -83,13 +88,14 @@
 | #21 | US-20 Local model | Could | `us20-local-model.test.js` (2) | 🔴 todo |
 | #22 | US-21 Logs and Go Pro | Must | `usage-log.test.js` (8, built part), `us21-logs-go-pro.test.js` (2) | 🟡 log built, rest todo |
 | #23 | US-22 Huge folders | Should | `us22-huge-folder.test.js` (2) | 🔴 todo |
-| #24 | US-23 First-page sorting | Could | `us23-first-page.test.js` (3) | 🔴 todo |
+| #24 | US-23 First-page sorting | Could | `us23-first-page.test.js` (15), UI step 35 | 🟢 pass |
 | #25 | US-24 Plain English → plan | Built | `llm-planner.test.js` LLM-1, 4, 5, 6; `engine.test.js`; MIN-1, MIN-2 | 🟢 pass |
 | #26 | US-25 Preview and approve | Built | `engine.test.js` (newest plan only), MIN-6, UI steps 4–8 | 🟢 pass |
 | #27 | US-26 Permission zones | Built | MIN-7, `engine.test.js` (NEVER refusal, home git repo), UI step 7 | 🟢 pass |
 | #28 | US-27 Ask and remember | Built | MIN-8, `engine.test.js` (answers remembered), UI steps 8–9 | 🟢 pass |
 | #29 | US-28 Safety checks visible | Built | `engine.test.js` (rejects unsafe plans, retries), LLM-2, LLM-3 | 🟢 pass |
 | #30 | US-29 Malware from real scanners | Built | MIN-3, `engine.test.js` (flags test malware) | 🟢 pass |
+| #41 | FEAT-01 Change a zone from the zones panel (a team feature, not a user story; extends US-26) | Feature | `feat01-change-zone.test.js` (6), UI steps 16–20 | 🟢 pass |
 | — | Regressions | — | `regressions.test.js` REG-1…REG-5 | 🟢 pass |
 
 ## 4. What the core does now
@@ -139,5 +145,5 @@
 ## 6. Next stories, in sprint order
 
 1. Record the demo on Claude as the backup video, and rerun `npm run test:live` before class (5/5 on Nov 4). (`alpha-review` was merged in #32; #2 was reopened because US-01 is partial.)
-2. US-04 protect projects.
-3. US-08 Xcode, US-09 Docker, US-10 ML caches (which also completes US-01), US-16 storage watch, US-21 Go Pro.
+2. ~~US-04 protect projects.~~ Built on `us-04-protect-projects` (from `beta`) and merged into `beta` in #43; see §2.
+3. ~~US-08 Xcode~~ (built on `us-08-xcode-cleanup`; see §2), US-09 Docker, US-10 ML caches (which also completes US-01), US-16 storage watch, US-21 Go Pro.

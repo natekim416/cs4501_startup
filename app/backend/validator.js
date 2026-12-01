@@ -4,10 +4,16 @@
 const fs = require('fs');
 const path = require('path');
 const { hashFile } = require('./scanner');
-const { rebuildProof, measureFreeable, toolCaches } = require('./devclutter');
+const { rebuildProof, measureFreeable, toolCaches, isXcodeArchive } = require('./devclutter');
+const { isDerivedData } = require('./ecosystems/xcode');
 const { inTrash, itemBytes } = require('./trash');
+const { realPath } = require('./profile');
 
-const OPS = new Set(['mkdir', 'move', 'rename', 'trash_duplicate', 'quarantine', 'delete_rebuildable', 'clear_cache', 'delete_from_trash']);
+// "a/link/../b" means one place to path.resolve and another to the OS once "link" is a symlink, so a
+// plan path with ".." is never allowed (red-team F3).
+const hasDotDot = (p) => typeof p === 'string' && p.split(/[\\/]/).includes('..');
+
+const OPS = new Set(['mkdir', 'move', 'rename', 'trash_duplicate', 'quarantine', 'delete_rebuildable', 'clear_cache', 'delete_from_trash', 'remove_simulator', 'remove_docker']);
 const BIG_FILE = 1024 ** 3;
 const MAX_ACTIONS = 500;
 
@@ -17,7 +23,8 @@ function inside(child, root) {
   return c === r || c.startsWith(r + path.sep);
 }
 
-function validate(plan, { scan, findings, profile, now, named, home, condaExports, trashDir }) {
+// xcode: what the Xcode check found unused (US-08). Only those exact items in ~/Library can be cleaned.
+function validate(plan, { scan, findings, profile, now, named, home, condaExports, trashDir, xcode = [], docker = [], ml = [] }) {
   const errors = [];
   const warnings = [];
   const needsApproval = [];
@@ -42,26 +49,91 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
   const removed = new Map(); // path -> the copy that must survive
   const recipes = {}; // action id -> how to rebuild what it deletes
   let bytesFreed = 0;
+  const seenIds = new Set();
+  const seenActions = new Set();
 
   plan.actions.forEach((a, i) => {
     const id = a && a.id ? a.id : `#${i + 1}`;
     const fail = (message) => errors.push({ action: id, message });
 
-    if (!a || !OPS.has(a.op)) return fail(`Unknown op "${a && a.op}". Allowed: ${[...OPS].join(', ')}.`);
+    if (!a || typeof a !== 'object') return fail('Each action must be an object.');
+    // Red-team F11: every field the model fills is text; anything else is an error to fix, not a crash.
+    const wrong = ['id', 'op', 'path', 'dest', 'keep', 'reason'].find((k) => a[k] != null && typeof a[k] !== 'string');
+    if (wrong) return fail(`"${wrong}" must be text.`);
+    if (!OPS.has(a.op)) return fail(`Unknown op "${a.op}". Allowed: ${[...OPS].join(', ')}.`);
+    if (['path', 'dest', 'keep'].some((k) => hasDotDot(a[k]))) return fail('Paths may not contain "..". Use the full, direct path.');
+    // Round 3 F1/F2: each action has its own id (approving one id runs exactly one action), and the same
+    // thing is never planned twice.
+    if (!a.id) return fail('Every action needs an "id".');
+    if (seenIds.has(a.id)) return fail(`Two actions share the id "${a.id}". Every action needs its own id.`);
+    seenIds.add(a.id);
+    const key = `${a.op}|${a.path}`;
+    if (seenActions.has(key)) return fail(`The same ${a.op} on ${a.path} is planned twice. Keep one.`);
+    seenActions.add(key);
+    // US-08: a simulator runtime is an id, not a file. Only a runtime the Xcode check found unused can go,
+    // and the steps that remove it come from that check, never from the plan.
+    // US-09: a Docker image or the build cache is an id, not a file. Only what the Docker check found unused
+    // can go (never a volume, never an image a container uses), and the docker steps come from that check.
+    if (a.op === 'remove_docker') {
+      if (!a.reason) return fail('Every action needs a "reason" the user can read.');
+      const item = docker.find((d) => d.path === a.path);
+      if (!item) return fail(`${a.path} isn't a Docker image or build cache I found unused. Volumes and images a container uses are never removed.`);
+      recipes[id] = item.rebuild;
+      bytesFreed += item.bytes;
+      return;
+    }
+    if (a.op === 'remove_simulator') {
+      if (!a.reason) return fail('Every action needs a "reason" the user can read.');
+      const sim = xcode.find((x) => x.type === 'simulator' && x.path === a.path);
+      if (!sim) return fail(`${a.path} isn't a simulator runtime I found unused for 180 days.`);
+      recipes[id] = sim.rebuild;
+      bytesFreed += sim.bytes;
+      return;
+    }
     if (!a.path || !path.isAbsolute(a.path)) return fail('"path" must be an absolute path.');
     if (!a.reason) return fail('Every action needs a "reason" the user can read.');
 
     const src = path.resolve(a.path);
-    // US-24: a permanent delete is allowed only for something already in the Trash, and always asks.
+    // US-04: nothing inside a folder the user asked to always keep, whatever the op.
+    const guard = protectedBy(profile, src, scan.root);
+    if (guard) return fail(`${guard.project} is protected in DINO MEMORY (always keep "${guard.pattern}"). Leave it out of the plan.`);
+    // US-08: Archives stay, whatever zone they're in.
+    if (isXcodeArchive(src)) return fail(`${src} is an Xcode Archive. Xcode Archives are what crash reports need to be readable, so they always stay NEVER.`);
+    // US-08: DerivedData lives in ~/Library, which is NEVER. Only the exact folders the Xcode check found
+    // unused are opened up (Xcode rebuilds them); any other folder there still meets the zone check below.
+    const built = a.op === 'delete_rebuildable' && xcode.find((x) => x.type === 'xcode-deriveddata' && path.resolve(x.path) === src);
+    if (built) {
+      recipes[id] = built.rebuild;
+      bytesFreed += built.bytes;
+      return;
+    }
+    // US-10: a model in the Hugging Face download cache re-downloads when loaded. Only models the ML check
+    // offered (unused 30 days, or named) can go; anything the user saved elsewhere is never on that list.
+    const model = a.op === 'delete_rebuildable' && ml.find((x) => path.resolve(x.path) === src);
+    if (model) {
+      if (!model.offered) return fail(`${model.model} was used in the last 30 days, so I'll only remove it if you name it.`);
+      if (profile.zoneFor(src) === 'never') return fail(`${src} is in a NEVER-touch zone. Remove this action.`);
+      recipes[id] = model.rebuild;
+      bytesFreed += model.bytes;
+      if (profile.zoneFor(src) === 'ask') needsApproval.push(id);
+      return;
+    }
+    if (a.op === 'delete_rebuildable' && isDerivedData(src, home)) {
+      return fail(`${path.basename(src)} is Xcode build data that was built in the last 30 days, or that I can't match to a project, so I won't delete it.`);
+    }
+    // US-30: a permanent delete is allowed only for something already in the Trash, and always asks.
     if (a.op === 'delete_from_trash') {
       if (!inTrash(src, trashDir)) return fail(`${src} isn't in the Trash. I can permanently delete only items already in the Trash.`);
       bytesFreed += itemBytes(src);
       needsApproval.push(id);
       return;
     }
+    // A package-manager cache we know is matched by its exact path before the zone check: the Yarn and pnpm
+    // caches live in ~/Library, which is always NEVER (REG-8). Anything else there, even next to them, still is.
+    const knownCache = a.op === 'clear_cache' && toolCaches(home).find((c) => path.resolve(c.path) === src);
     // A code project is NEVER for moves, but its gitignored build folders are what the rebuild proof checks.
     const zone = a.op === 'delete_rebuildable' ? profile.zoneFor(src, { ignoreRepos: true }) : profile.zoneFor(src);
-    if (zone === 'never') return fail(`${src} is in a NEVER-touch zone. Remove this action.`);
+    if (zone === 'never' && !knownCache) return fail(`${src} is in a NEVER-touch zone. Remove this action.`);
 
     if (a.op === 'mkdir') {
       if (!destRoots.some((r) => inside(src, r))) return fail(`New folder ${src} is outside the target plan (${destRoots.join(', ')}).`);
@@ -74,7 +146,11 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
       const dest = a.op === 'move' ? path.join(path.resolve(a.dest), path.basename(src)) : path.resolve(a.dest);
       const destDir = path.dirname(dest);
       if (zone === 'never' || profile.zoneFor(dest) === 'never') return fail(`Destination ${dest} is in a NEVER-touch zone.`);
+      const into = protectedBy(profile, dest, scan.root);
+      if (into) return fail(`${into.project} is protected in DINO MEMORY, so nothing moves into it either.`);
       if (!destRoots.some((r) => inside(dest, r))) return fail(`Destination ${dest} is outside the target plan (${destRoots.join(', ')}).`);
+      // Where the destination really leads, after symlinks, must also be inside the target plan (F4).
+      if (!destRoots.some((r) => inside(realPath(a.dest), realPath(r)))) return fail(`${a.dest} leads outside the target plan through a link.`);
       if (!dirExists(destDir)) return fail(`Destination folder ${destDir} does not exist. Add a "mkdir" action before this one.`);
       if (fileExists(dest) || isRealFile(dest)) return fail(`${dest} already exists; this would overwrite it. Pick another name.`);
       if (src === dest) return fail('Source and destination are the same.');
@@ -102,10 +178,12 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
       }
       recipes[id] = proof.recipe;
       bytesFreed += measureFreeable(src);
+      // Everything inside goes with it, so none of it can count as a surviving copy (F9).
+      for (const f of [...files]) if (inside(f, src)) files.delete(f);
       if (zone === 'ask') needsApproval.push(id);
     } else if (a.op === 'clear_cache') {
       // Only the package-manager caches we know re-download on demand; nothing else, wherever it is.
-      const known = toolCaches(home).find((c) => path.resolve(c.path) === src);
+      const known = knownCache;
       if (!known) return fail(`${src} is not a package-manager cache I know is safe to clear.`);
       recipes[id] = known.rebuild;
       bytesFreed += known.bytes;
@@ -138,6 +216,11 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
 
 function result(ok, errors, warnings = [], needsApproval = [], strange = [], bytesFreed = 0, recipes = {}) {
   return { ok, errors, warnings, needsApproval, strange, bytesFreed, recipes };
+}
+
+// Older callers may pass a profile without US-04's protections.
+function protectedBy(profile, target, root) {
+  return typeof profile.protectedBy === 'function' ? profile.protectedBy(target, root) : null;
 }
 
 function sameContent(a, b) {

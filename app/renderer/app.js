@@ -1,9 +1,11 @@
 // UI logic. Talks to the backend only through window.api (see preload.js).
 const $ = (sel) => document.querySelector(sel);
 const chat = $('#chat');
-const state = { folder: null, freed: 0, home: '', currentCard: null };
+const state = { folder: null, freed: 0, home: '', currentCard: null, firstPageFolders: [] };
 
-const OP_LABEL = { mkdir: 'NEW FOLDER', move: 'MOVE', rename: 'RENAME', trash_duplicate: 'DUPLICATE', quarantine: 'QUARANTINE', delete_rebuildable: 'REBUILDABLE', clear_cache: 'CACHE', delete_from_trash: 'PERMANENT' };
+const OP_LABEL = { mkdir: 'NEW FOLDER', move: 'MOVE', rename: 'RENAME', trash_duplicate: 'DUPLICATE', quarantine: 'QUARANTINE', delete_rebuildable: 'REBUILDABLE', clear_cache: 'CACHE', delete_from_trash: 'PERMANENT', remove_simulator: 'SIMULATOR' , remove_docker: 'DOCKER' };
+// US-08: "simulator:com.apple.CoreSimulator.SimRuntime.iOS-16-0" -> "iOS 16.0 simulator"
+const simulatorName = (p) => `${p.replace(/^simulator:.*SimRuntime\./, '').replace(/^([A-Za-z]+)-([\d-]+)$/, (_, os, v) => `${os} ${v.replace(/-/g, '.')}`)} simulator`;
 
 // Decimal units, the way macOS Finder and the plan's one-line summary report sizes.
 function formatBytes(n) {
@@ -72,23 +74,120 @@ function attach(node) {
 
 function renderProfile(profile) {
   state.home = profile.home;
-  const zones = $('#zones');
-  zones.replaceChildren(
+  state.firstPageFolders = profile.firstPageFolders || [];
+  renderFirstPage();
+  $('#zones').replaceChildren(
     ...profile.zones
       .slice()
-      .sort((a, b) => ['free', 'ask', 'never'].indexOf(a.zone) - ['free', 'ask', 'never'].indexOf(b.zone))
-      .map((z) => el('li', {}, el('span', { class: `zone-tag ${z.zone}` }, z.zone.toUpperCase()), short(z.path))),
+      .sort((a, b) => ZONE_ORDER.indexOf(a.zone) - ZONE_ORDER.indexOf(b.zone))
+      .map(zoneItem),
   );
   const target = profile.targetPlan.destRoots[0];
   $('#target').textContent = target ? short(target) : 'Inside the selected folder';
-  const memory = $('#memory');
-  memory.replaceChildren(
-    ...(profile.preferences.length
-      ? profile.preferences.map((p) =>
-          el('li', {}, el('span', {}, p), el('button', { title: 'Forget', onclick: async () => renderProfile(await api.forget(p)) }, 'X')),
-        )
-      : [el('li', { class: 'muted' }, 'Nothing learned yet.')]),
+  // US-04: protected projects come first; X stops protecting one, so it can appear in plans again.
+  const kept = (profile.protected || []).map((p) =>
+    el('li', { class: 'kept' }, el('span', {}, `Always keep: ${p}`), el('button', { title: 'Stop protecting', onclick: async () => renderProfile(await api.unprotect(p)) }, 'X')),
   );
+  const learned = profile.preferences.map((p) =>
+    el('li', {}, el('span', {}, p), el('button', { title: 'Forget', onclick: async () => renderProfile(await api.forget(p)) }, 'X')),
+  );
+  $('#memory').replaceChildren(...(kept.length || learned.length ? [...kept, ...learned] : [el('li', { class: 'muted' }, 'Nothing learned yet.')]));
+}
+
+// ---------- Permission zones (FEAT-01) ----------
+// Clicking a zone opens a picker under it. Picking a zone only asks for confirmation; nothing changes
+// until CONFIRM, and CANCEL is the default. The backend checks every change again (profile.js).
+
+const ZONE_ORDER = ['free', 'ask', 'never']; // most access first
+const ZONE_HELP = {
+  free: 'I can move and remove files here without asking first. You still approve every plan.',
+  ask: 'I ask you before each change here.',
+  never: 'I never touch anything here.',
+};
+
+function zoneItem(z) {
+  const item = el('li', { class: 'zone-item', onkeydown: (e) => e.key === 'Escape' && closeZonePicker() });
+  item.append(
+    el(
+      'button',
+      { class: 'zone-row', 'aria-expanded': 'false', title: z.locked ? 'macOS folder: always NEVER' : 'Change this zone', onclick: () => toggleZonePicker(item, z) },
+      el('span', { class: `zone-tag ${z.zone}` }, z.zone.toUpperCase()),
+      el('span', { class: 'zone-path' }, short(z.path)),
+      z.locked ? el('span', { class: 'zone-lock' }, 'LOCKED') : null,
+    ),
+  );
+  return item;
+}
+
+function closeZonePicker() {
+  const open = $('#zones .zone-edit');
+  if (!open) return;
+  const row = open.parentElement.querySelector('.zone-row');
+  open.remove();
+  row.setAttribute('aria-expanded', 'false');
+  row.focus();
+}
+
+function toggleZonePicker(item, z) {
+  const wasOpen = item.querySelector('.zone-edit');
+  closeZonePicker();
+  if (wasOpen || isBusy()) return;
+  const box = el('div', { class: 'zone-edit' });
+  item.append(box);
+  item.querySelector('.zone-row').setAttribute('aria-expanded', 'true');
+  if (z.locked) {
+    zoneMessage(box, `macOS needs ${short(z.path)}, so it always stays NEVER. I can't change it.`);
+    return;
+  }
+  box.append(
+    el('p', {}, `Change ${short(z.path)} to:`),
+    ...ZONE_ORDER.map((zone) =>
+      el(
+        'div',
+        { class: 'zone-choice' },
+        el('button', { class: `zone-btn zone-pick ${zone}`, 'data-zone': zone, ...(zone === z.zone && { disabled: '' }), onclick: () => confirmZone(box, z, zone) }, zone.toUpperCase()),
+        el('span', { class: 'zone-help' }, zone === z.zone ? `Now. ${ZONE_HELP[zone]}` : ZONE_HELP[zone]),
+      ),
+    ),
+    el('div', { class: 'zone-actions' }, el('button', { class: 'btn', onclick: closeZonePicker }, 'CANCEL')),
+  );
+  box.querySelector('.zone-actions .btn').focus();
+}
+
+function confirmZone(box, z, to) {
+  const more = ZONE_ORDER.indexOf(to) < ZONE_ORDER.indexOf(z.zone);
+  box.replaceChildren(
+    el(
+      'div',
+      { class: 'zone-confirm' },
+      el('p', {}, `Change ${short(z.path)} from ${z.zone.toUpperCase()} to ${to.toUpperCase()}?`),
+      el('p', { class: more ? 'zone-warn' : 'zone-help' }, `${more ? 'This gives me more access.' : 'This gives me less access.'} ${ZONE_HELP[to]}`),
+      el(
+        'div',
+        { class: 'zone-actions' },
+        el('button', { class: `btn ${more ? 'btn-pink' : 'btn-primary'}`, onclick: () => applyZone(box, z, to) }, 'CONFIRM'),
+        el('button', { class: 'btn zone-cancel', onclick: closeZonePicker }, 'CANCEL'),
+      ),
+    ),
+  );
+  box.querySelector('.zone-cancel').focus();
+}
+
+async function applyZone(box, z, to) {
+  if (isBusy()) return;
+  box.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  const res = await api.changeZone(z.path, to);
+  if (res.error) return zoneMessage(box, `I didn't change it: ${res.error}`, 'zone-warn');
+  // Plans on screen were checked against the old zones, so they can't be approved any more.
+  retirePlans();
+  renderProfile(res);
+  log(`Zone changed: ${short(z.path)} ${z.zone.toUpperCase()} → ${to.toUpperCase()}`, 'info');
+  if (state.folder && (state.folder === z.path || state.folder.startsWith(z.path + '/'))) await useFolder(state.folder);
+}
+
+function zoneMessage(box, text, cls = 'zone-help') {
+  box.replaceChildren(el('p', { class: cls }, text), el('div', { class: 'zone-actions' }, el('button', { class: 'btn', onclick: closeZonePicker }, 'CLOSE')));
+  box.querySelector('.btn').focus();
 }
 
 function log(text, kind = 'info') {
@@ -106,7 +205,7 @@ function setDisk(disk) {
 
 function setMode(mode) {
   const m = $('#mode');
-  m.textContent = mode === 'llm' ? 'CLAUDE' : 'DEMO';
+  m.textContent = mode === 'llm' ? 'CLAUDE' : mode === 'local' ? 'LOCAL' : 'DEMO';
   m.className = `mode ${mode}`;
 }
 
@@ -155,6 +254,7 @@ async function useFolder(folder) {
   $('#folder-path').textContent = short(folder);
   state.folder = folder;
   $('#zone-add').hidden = false;
+  renderFirstPage();
   document.body.classList.add('busy');
   const info = await api.scan(folder);
   document.body.classList.remove('busy');
@@ -165,8 +265,23 @@ async function useFolder(folder) {
   if (info.duplicateGroups) text += `\nFound ${info.duplicateGroups} ${info.duplicateGroups === 1 ? 'set' : 'sets'} of duplicates wasting ${formatBytes(info.duplicateBytes)}.`;
   if (info.findings.length) text += `\n${info.findings.length} file(s) look suspicious: ${info.findings.map((f) => f.name).join(', ')}.`;
   if (info.zone === 'never') text += `\nHeads up: this folder is in a NEVER zone (${info.zoneReason}), so I won't touch it.`;
+  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (PDF PAGE 1 is on here).`;
   text += '\nWhat should I do?';
   botSay(text);
+  // US-17: once per semester, offer a sweep of class projects. Accepting it is an ordinary request.
+  if (info.sweep && info.sweep.offered) {
+    const offer = botSay(info.sweep.text);
+    const go = el('button', { class: 'btn btn-pink' }, 'Plan the cleanup');
+    const no = el('button', { class: 'btn' }, 'Not now');
+    go.addEventListener('click', () => {
+      go.disabled = no.disabled = true;
+      sendRequest(info.sweep.request);
+    });
+    no.addEventListener('click', () => {
+      go.disabled = no.disabled = true;
+    });
+    offer.append(el('div', { class: 'undo-row' }, go, no));
+  }
 }
 
 // ---------- Plans ----------
@@ -183,7 +298,10 @@ async function sendRequest(text) {
   document.body.classList.add('busy');
   const thinking = botSay('Planning... every plan goes through my safety checks first.');
   try {
-    showPlan(await api.plan(text));
+    const result = await api.plan(text);
+    showPlan(result);
+    // US-04: "always keep …" saved something, so DINO MEMORY needs to show it.
+    if (result.memoryChanged) renderProfile((await api.init()).profile);
   } catch (err) {
     botSay(`Something went wrong: ${err.message}`);
   } finally {
@@ -215,7 +333,7 @@ function showPlan(result) {
       const box = el('input', { type: 'checkbox', 'data-id': a.id, 'data-op': a.op, 'aria-label': `Include ${OP_LABEL[a.op]} ${a.path}` });
       box.checked = !askFirst.has(a.id) && a.checked !== false;
       const dest = a.dest === state.folder ? './' : short(a.dest) + '/';
-      const target = a.op === 'move' ? `${short(a.path)}  →  ${dest}` : a.op === 'rename' ? `${short(a.path)}  →  ${short(a.dest)}` : short(a.path);
+      const target = a.op === 'move' ? `${short(a.path)}  →  ${dest}` : a.op === 'rename' ? `${short(a.path)}  →  ${short(a.dest)}` : a.op === 'remove_simulator' ? simulatorName(a.path) : short(a.path);
       return el(
         'li',
         { class: 'action' },
@@ -225,6 +343,15 @@ function showPlan(result) {
       );
     });
     const list = el('ul', { class: 'actions' }, items);
+    // U8: the header totals what's checked, so it matches what APPROVE will do.
+    const bytesOf = new Map(result.actions.map((a) => [a.id, a.bytes || 0]));
+    const title = el('span', { class: 'card-title' });
+    const retotal = () => {
+      const sum = [...list.querySelectorAll('input:checked')].reduce((n, i) => n + (bytesOf.get(i.dataset.id) || 0), 0);
+      title.textContent = `CLEANUP PLAN · FREES ${formatBytes(sum)}`;
+    };
+    list.addEventListener('change', retotal);
+    retotal();
     const approve = el('button', { class: 'btn btn-primary' }, '▶ APPROVE');
     const card = el(
       'div',
@@ -232,7 +359,7 @@ function showPlan(result) {
       el(
         'div',
         { class: 'card-head' },
-        el('span', { class: 'card-title' }, `CLEANUP PLAN · FREES ${formatBytes(result.bytesFreed)}`),
+        title,
         el('span', { class: 'badge pass' }, `PASSED CHECKS · TRY ${lastTry.attempt}/3`),
       ),
       list,
@@ -248,7 +375,34 @@ function showPlan(result) {
   for (const q of result.questions) askQuestion(q);
 }
 
+// US-04: "which projects should I always keep?" is a checklist. SAVE stays off until one is checked.
+function pickProjects(q) {
+  const boxes = q.options.map((name) => el('input', { type: 'checkbox', value: name }));
+  const save = el('button', { class: 'btn btn-pink', disabled: '' }, 'SAVE');
+  const cancel = el('button', { class: 'btn' }, 'CANCEL');
+  const list = el('div', { class: 'pick-list' }, boxes.map((box) => el('label', {}, box, box.value)));
+  list.addEventListener('change', () => (save.disabled = !boxes.some((b) => b.checked)));
+  const close = () => [save, cancel, ...boxes].forEach((b) => (b.disabled = true));
+  save.addEventListener('click', async () => {
+    if (isBusy()) return;
+    const names = boxes.filter((b) => b.checked).map((b) => b.value);
+    close();
+    userSay(`Always keep: ${names.join(', ')}`);
+    const res = await api.protect(names);
+    if (res.error) return botSay(`I didn't save that: ${res.error}`);
+    retirePlans();
+    renderProfile(res.profile);
+    botSay(res.summary);
+  });
+  cancel.addEventListener('click', () => {
+    close();
+    botSay('Okay, nothing changed.');
+  });
+  attach(el('div', { class: 'question pick' }, el('p', {}, q.text), list, el('div', { class: 'options' }, save, cancel)));
+}
+
 function askQuestion(q) {
+  if (q.pick === 'protect') return pickProjects(q);
   const options = el('div', { class: 'options' });
   const box = el('div', { class: 'question' }, el('p', {}, q.text), options);
   for (const choice of q.options) {
@@ -268,13 +422,29 @@ function askQuestion(q) {
             state.currentCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return botSay('Here it is. Press APPROVE on the plan to run it.');
           }
+          // A question about one action ("over 1 GB, are you sure?") is answered on the plan you already
+          // have: check or uncheck that action. Re-planning would throw the rest of the plan away.
+          const box = q.action && state.currentCard && state.currentCard.querySelector(`input[data-id="${q.action}"]`);
+          if (box) {
+            const keep = choice === 'Yes, go ahead';
+            box.checked = keep;
+            box.closest('li').classList.toggle('skipped', !keep);
+            return botSay(keep ? 'OK, it stays in the plan. Press APPROVE when ready.' : "OK, I'll leave that one alone. The rest of the plan is ready: press APPROVE.");
+          }
+          // Any other answer makes a new plan, so the old card can't be approved meanwhile.
+          retirePlans();
           document.body.classList.add('busy');
+          const thinking = botSay('Re-planning with your answer...');
           try {
             const result = await api.answer(q.text, choice);
             renderProfile((await api.init()).profile);
             botSay("Got it, I'll remember that.");
             showPlan(result);
+          } catch (err) {
+            options.querySelectorAll('button').forEach((b) => (b.disabled = false));
+            botSay(`I couldn't use that answer: ${err.message}. Try again or ask me something new.`);
           } finally {
+            thinking.closest('.msg').remove();
             document.body.classList.remove('busy');
           }
         },
@@ -289,7 +459,7 @@ async function runPlan(planId, list, approve) {
   const ids = checked.map((i) => i.dataset.id);
   if (!ids.length) return botSay('Nothing is checked, so there is nothing to do.');
   if (isBusy()) return;
-  // US-24: a permanent delete from the Trash needs its own yes, on top of APPROVE.
+  // US-30: a permanent delete from the Trash needs its own yes, on top of APPROVE.
   const permanent = checked.filter((i) => i.dataset.op === 'delete_from_trash').length;
   if (permanent && !window.confirm(`Permanently delete ${permanent} item${permanent === 1 ? '' : 's'} from the Trash? This can't be undone.`)) {
     return botSay('OK, nothing was deleted from the Trash.');
@@ -304,11 +474,18 @@ async function runPlan(planId, list, approve) {
     list.querySelectorAll('input').forEach((i) => (i.disabled = false));
     return botSay(`I couldn't run that: ${err.message}`);
   }
-  state.currentCard = null;
   if (!res.ok) {
     log('Approved subset failed re-check', 'fail');
-    return botSay(`I stopped before touching anything, because your selection isn't safe on its own:\n- ${res.errors.join('\n- ')}`);
+    if (res.errors.some((e) => /out of date/i.test(e))) {
+      retirePlans();
+      return botSay(`${res.errors.join(' ')}`);
+    }
+    // Nothing ran, so give the controls back: the user can fix the selection and approve again.
+    approve.disabled = false;
+    list.querySelectorAll('input').forEach((i) => (i.disabled = false));
+    return botSay(`I stopped before touching anything, because your selection isn't safe on its own:\n- ${res.errors.join('\n- ')}\nFix the checkboxes and press APPROVE again.`);
   }
+  state.currentCard = null;
   const failed = res.results.filter((r) => !r.ok);
   state.freed += res.bytesFreed;
   $('#freed').textContent = formatBytes(state.freed);
@@ -319,7 +496,9 @@ async function runPlan(planId, list, approve) {
     `Done! ${res.results.length - failed.length} actions complete. ${formatBytes(res.bytesFreed)} freed on disk.` +
       (res.freedNote ? `\n${res.freedNote}` : '') +
       (failed.length ? `\n${failed.length} could not run.` : '') +
-      `\nRemoved files are in the Trash. Deleted build folders can be rebuilt with the command I saved.`,
+      // U9: only say what's true for this run.
+      (ids.some((id) => list.querySelector(`input[data-id="${id}"][data-op="trash_duplicate"]`)) ? '\nRemoved files are in the Trash.' : '') +
+      (ids.some((id) => list.querySelector(`input[data-id="${id}"][data-op="delete_rebuildable"]`)) ? '\nDeleted build folders can be rebuilt with the command I saved.' : ''),
   );
   body.append(el('div', { class: 'undo-row' }, undo));
   // US-14: undo a single action, leaving the rest done.
@@ -334,7 +513,7 @@ async function runPlan(planId, list, approve) {
         const r = await api.undoOne(res.batchId, box.dataset.id);
         setDisk(r.disk);
         log(r.undone ? `Undid ${label}` : `Could not undo ${label}`, r.undone ? 'info' : 'fail');
-        b.textContent = r.undone ? `✓ undone: ${label}` : r.needsRebuild.length ? `↻ rebuild with: ${r.needsRebuild[0].command}` : `✗ ${label}`;
+        b.textContent = r.undone ? `✓ undone: ${label}` : r.needsRebuild.length ? `↻ rebuild with: ${r.needsRebuild[0].command}` : r.note ? `ⓘ ${r.note}` : `✗ ${label}`;
       });
       one.append(el('div', { class: 'undo-one-row' }, b));
     }
@@ -349,8 +528,15 @@ async function runPlan(planId, list, approve) {
     log(`Undid ${r.undone} steps`, 'info');
     const needs = r.needsRebuild || [];
     const kept = r.keptFolders || [];
+    // US-08: Xcode items can't be put back by the app; say how they come back instead.
+    const notes = (r.notes || []).map((n) => `\n${n}`).join('');
     const keptNote = kept.length ? `\nI kept ${kept.map(short).join(', ')} because you've put your own files in ${kept.length === 1 ? 'it' : 'them'} since.` : '';
-    const msg = botSay(`Undone. ${r.undone} steps reversed.${keptNote}${needs.length ? '\nThese build folders were deleted for real. One click rebuilds each one:' : ''}`);
+    // Red-team F6/F7: say when a file came back under a new name, or couldn't come back at all.
+    const renamed = (r.restoredAs || []).map((x) => `\nA newer ${short(x.path)} was already there, so the old one came back as ${short(x.as)}.`).join('');
+    const failedNote = (r.failed || []).length ? `\n${r.failed.length} step${r.failed.length === 1 ? '' : 's'} couldn't be undone (${r.failed.map((f) => `${short(f.path)}: ${f.reason}`).join('; ')}). I kept ${r.failed.length === 1 ? 'it' : 'them'} so you can try UNDO again.` : '';
+    // U9/U10: lead with what happened, not "0 steps reversed".
+    const lead = r.undone ? `Undone. ${r.undone} step${r.undone === 1 ? '' : 's'} reversed.` : needs.length || notes ? 'Nothing to move back.' : 'Nothing left to undo.';
+    const msg = botSay(`${lead}${keptNote}${renamed}${failedNote}${notes ? `\nThese come back on their own:${notes}` : ''}${needs.length ? '\nThese build folders were deleted for real. One click rebuilds each one:' : ''}`);
     for (const recipe of needs) {
       const b = el('button', { class: 'btn' }, `↻ REBUILD ${short(recipe.cwd)}`);
       b.title = recipe.command;
@@ -361,7 +547,9 @@ async function runPlan(planId, list, approve) {
         setDisk(res.disk);
         b.textContent = res.ok ? '✓ REBUILT' : '✗ FAILED';
         log(res.ok ? `Rebuilt ${short(recipe.cwd)}` : `Rebuild failed: ${short(recipe.cwd)}`, res.ok ? 'pass' : 'fail');
-        botSay([res.warning, res.message].filter(Boolean).join('\n'));
+        // U11: say why a rebuild failed (first line only), e.g. a network problem vs. a broken lockfile.
+        const why = !res.ok && res.error ? `(${String(res.error).split('\n')[0].slice(0, 160)})` : null;
+        botSay([res.warning, res.message, why].filter(Boolean).join('\n'));
       });
       msg.append(el('div', { class: 'undo-row' }, b));
     }
@@ -376,6 +564,50 @@ api.onAttempt((a) => {
 });
 
 api.onUsage(renderUsage);
+
+// US-20: local mode keeps even file names on this Mac.
+$('#local-btn').addEventListener('click', async () => {
+  const on = $('#local-btn').classList.toggle('on');
+  $('#local-btn').textContent = on ? 'LOCAL: ON' : 'LOCAL: OFF';
+  const res = await api.setLocalMode(on);
+  setMode(res.mode);
+  if (res.notice) botSay(res.notice);
+});
+
+// US-23: PDF PAGE 1 lets the app read page 1 of PDFs in the selected folder to find course codes. Off until turned on.
+function renderFirstPage() {
+  const b = $('#firstpage-btn');
+  b.hidden = !state.folder;
+  const on = Boolean(state.folder) && state.firstPageFolders.includes(state.folder);
+  b.classList.toggle('on', on);
+  b.textContent = on ? 'PDF PAGE 1: ON' : 'PDF PAGE 1: OFF';
+}
+
+$('#firstpage-btn').addEventListener('click', async () => {
+  if (!state.folder || isBusy()) return;
+  const on = !state.firstPageFolders.includes(state.folder);
+  document.body.classList.add('busy');
+  const res = await api.setFirstPage(state.folder, on);
+  document.body.classList.remove('busy');
+  if (res.error) {
+    botSay(`I didn't change it: ${res.error}`);
+    return;
+  }
+  // Plans on screen were made with the old setting, so they can't be approved any more.
+  retirePlans();
+  renderProfile(res.profile);
+  if (res.notice) botSay(res.notice);
+  await useFolder(state.folder);
+});
+
+// US-21: the "Go Pro" fake door.
+$('#gopro-btn').addEventListener('click', async () => botSay((await api.goPro()).message));
+
+// US-16: the storage-watch notification opens a plan preview. Nothing runs until the user approves.
+api.onStorageWatch(async (n) => {
+  botSay(`${n.text}\nHere's a plan preview. Nothing runs until you approve it.`);
+  if (state.folder) await sendRequest('Free up space');
+});
 
 $('#usage-toggle').addEventListener('click', async () => {
   const on = !state.usageOn;
@@ -416,8 +648,14 @@ document.querySelectorAll('.zone-btn').forEach((b) =>
   b.addEventListener('click', async () => {
     if (!state.folder || isBusy()) return;
     document.body.classList.add('busy');
+    const res = await api.setZone(state.folder, b.dataset.zone);
+    if (res.error) {
+      document.body.classList.remove('busy');
+      botSay(`I didn't change the zone: ${res.error}`);
+      return;
+    }
     retirePlans();
-    renderProfile(await api.setZone(state.folder, b.dataset.zone));
+    renderProfile(res);
     await useFolder(state.folder);
   }),
 );
@@ -426,6 +664,10 @@ document.querySelectorAll('.zone-btn').forEach((b) =>
   $('#logo-dino').append(makeDino(44));
   const init = await api.init();
   setMode(init.mode);
+  if (init.mode === 'local') {
+    $('#local-btn').classList.add('on');
+    $('#local-btn').textContent = 'LOCAL: ON';
+  }
   setDisk(init.disk);
   renderProfile(init.profile);
   renderUsage(init.usage);

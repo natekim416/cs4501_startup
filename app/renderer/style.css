@@ -117,6 +117,12 @@ button { font: inherit; cursor: pointer; }
 .question, .consent { border: 4px solid var(--pink); background: var(--ink-2); padding: 12px 16px; box-shadow: 6px 6px 0 var(--pink); }
 .question p, .consent p { margin: 0 0 10px; }
 .options { display: flex; flex-wrap: wrap; gap: 10px; }
+/* US-04: the "which projects should I always keep?" checklist. */
+.pick-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
+.pick-list label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.pick-list input { appearance: none; width: 22px; height: 22px; flex: none; border: 3px solid var(--paper); background: var(--ink); cursor: pointer; }
+.pick-list input:checked { background: var(--mint); box-shadow: inset 0 0 0 3px var(--ink); }
+.pick-list input:disabled { cursor: default; opacity: 0.6; }
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -133,6 +139,9 @@ button { font: inherit; cursor: pointer; }
 .btn-primary { background: var(--mint); }
 .btn-pink { background: var(--pink); }
 .btn:disabled { opacity: 0.5; cursor: default; }
+/* US-23: PDF PAGE 1 sits under SELECT FOLDER and turns mint when on. */
+#firstpage-btn { margin-top: 8px; }
+#firstpage-btn.on { background: var(--mint); }
 .card .btn { box-shadow: 4px 4px 0 var(--ink); }
 
 /* ---------- Composer ---------- */
@@ -160,7 +169,22 @@ button { font: inherit; cursor: pointer; }
 .path { font-size: 19px; word-break: break-all; margin: 0 0 10px; }
 .muted { color: var(--muted); font-size: 19px; margin: 6px 0; }
 .zones, .memory, .log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 18px; }
-.zones li { display: flex; gap: 8px; align-items: center; word-break: break-all; }
+.zones li { display: flex; flex-direction: column; align-items: stretch; word-break: break-all; }
+/* FEAT-01: each zone is a button that opens a picker under it. */
+.zone-row { display: flex; gap: 8px; align-items: center; width: 100%; padding: 2px; text-align: left; color: var(--paper); background: none; border: 2px solid transparent; }
+.zone-row:hover, .zone-row:focus-visible, .zone-row[aria-expanded="true"] { border-color: var(--ink-3); outline: none; }
+.zone-row[aria-expanded="true"] { background: var(--ink-2); }
+.zone-path { flex: 1; }
+.zone-lock { font-family: var(--pixel); font-size: 7px; color: var(--muted); flex: none; }
+.zone-edit { margin: 0 0 6px; padding: 8px 10px; background: var(--ink-2); border: 2px solid var(--ink-3); border-top: none; word-break: normal; }
+.zone-edit p { margin: 0 0 8px; }
+.zone-choice { display: grid; grid-template-columns: 70px 1fr; gap: 8px; align-items: start; margin-bottom: 8px; }
+.zone-pick:disabled { opacity: 0.45; cursor: default; }
+.zone-help { color: var(--muted); font-size: 17px; }
+.zone-warn { color: var(--gold); }
+.zone-actions { display: flex; gap: 10px; margin-top: 4px; }
+.zone-actions .btn { font-size: 9px; padding: 8px 10px; }
+.zone-actions .btn:focus-visible, .zone-pick:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
 .zone-tag { font-family: var(--pixel); font-size: 8px; padding: 4px 5px; color: var(--ink); flex: none; width: 58px; text-align: center; }
 .zone-tag.free, .zone-btn.free { background: var(--mint); }
 .zone-tag.ask, .zone-btn.ask { background: var(--gold); }
@@ -168,6 +192,7 @@ button { font: inherit; cursor: pointer; }
 .zone-add { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .zone-btn { font-family: var(--pixel); font-size: 8px; padding: 6px; border: 2px solid var(--paper); color: var(--ink); }
 .memory li { display: flex; justify-content: space-between; gap: 8px; }
+.memory li.kept span { color: var(--mint); }
 .memory button { background: none; border: none; color: var(--pink); font-family: var(--pixel); font-size: 10px; }
 .log li.pass { color: var(--mint); }
 .log li.fail { color: var(--pink); }
@@ -224,3 +249,5 @@ body.tour-talking #tour-guide .dino { animation: talk 0.25s steps(2) infinite; }
 .one-line { padding: 10px 14px; font-weight: 700; border-top: 2px dashed var(--ink); }
 .undo-one summary { cursor: pointer; margin-top: 6px; }
 .undo-one .btn { white-space: normal; text-align: left; }
+.action.skipped .file { text-decoration: line-through; opacity: 0.6; }
+.op.remove_docker { background: #9FD3FF; }

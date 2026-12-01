@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cleanasaurus poster</title>
+<style>
+@font-face { font-family: 'Press Start 2P'; src: url(pressstart.woff2) format('woff2'); }
+@font-face { font-family: 'VT323'; src: url(vt323.woff2) format('woff2'); }
+@page { size: 36in 48in; margin: 0; }
+:root {
+  --ink: #1B1A2E; --ink-2: #2A2945; --ink-3: #38365C; --paper: #F6F3EA; --muted: #BDBAD6;
+  --mint: #6BD49A; --pink: #FF7AB6; --blue: #3B4BA8; --gold: #F2C14E;
+  --mint-l: #DDF5E7; --pink-l: #FFE3F0; --blue-l: #E4E6F7; --gold-l: #FCF0CF;
+  --pixel: 'Press Start 2P', monospace; --vt: 'VT323', monospace;
+  --sans: 'Avenir Next', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 36in; height: 48in; }
+body { background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 30px; line-height: 1.36; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { width: 3456px; height: 4608px; overflow: hidden; display: flex; flex-direction: column; }
+
+/* ---------- Header ---------- */
+.hero { background: var(--ink); color: var(--paper); padding: 52px 72px 58px; display: grid; grid-template-columns: 1fr 720px; gap: 72px; position: relative; }
+.hero::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 18px; background: repeating-linear-gradient(90deg, var(--mint) 0 72px, var(--pink) 72px 144px, var(--gold) 144px 216px, var(--blue) 216px 288px); }
+.brand { display: flex; align-items: center; gap: 56px; }
+.brand svg { width: 340px; height: auto; flex: none; }
+.title { font-family: var(--pixel); font-size: 158px; line-height: 1; color: var(--mint); text-shadow: 12px 12px 0 var(--pink); letter-spacing: 2px; }
+.kicker { font-family: var(--pixel); font-size: 28px; color: var(--gold); margin-bottom: 26px; letter-spacing: 2px; }
+.tagline { font-size: 60px; line-height: 1.18; font-weight: 700; margin-top: 34px; max-width: 2500px; }
+.tagline em { font-style: normal; color: var(--mint); }
+.sub { font-size: 34px; color: var(--muted); margin-top: 18px; max-width: 2520px; }
+.sub b { color: var(--mint); }
+.team { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 36px; }
+.member { border: 4px solid var(--muted); padding: 18px 28px; background: var(--ink-2); }
+.member { text-align: center; }
+.member b { display: block; font-family: var(--pixel); font-size: 36px; color: var(--gold); letter-spacing: 1px; padding: 6px 0; }
+.qrcard { background: #fff; color: var(--ink); border: 6px solid var(--mint); box-shadow: 16px 16px 0 var(--pink); padding: 32px 36px 26px; align-self: center; text-align: center; }
+.qrcard svg { width: 440px; height: 440px; display: block; margin: 0 auto; }
+.qrcard .scan { font-family: var(--pixel); font-size: 30px; margin-top: 26px; }
+.qrcard .url { font-family: var(--vt); font-size: 50px; line-height: 1; margin-top: 16px; color: var(--blue); }
+.qrcard .note { font-size: 24px; color: var(--ink-3); margin-top: 14px; }
+
+/* ---------- Body ---------- */
+.body { flex: 1; padding: 44px 72px 36px; align-content: start; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: auto auto auto auto; gap: 40px 52px; }
+.card { background: #fff; border: 5px solid var(--ink); box-shadow: 12px 12px 0 var(--ink-3); padding: 36px 42px 40px; }
+.h { font-family: var(--pixel); font-size: 44px; line-height: 1.15; margin-bottom: 26px; display: flex; align-items: center; gap: 22px; letter-spacing: 1px; }
+.h .tag { font-size: 24px; padding: 10px 14px; border: 4px solid var(--ink); background: var(--gold); }
+.lead { font-size: 31px; margin-bottom: 30px; color: var(--ink-2); }
+.span2 { grid-column: span 2; }
+.span3 { grid-column: span 3; }
+.benchgrid { display: grid; grid-template-columns: 1500px 1fr; gap: 50px; align-items: start; }
+
+/* User guide */
+.guide { display: grid; grid-template-columns: 1fr 1fr; gap: 36px 40px; }
+.feat { border: 4px solid var(--ink); background: var(--paper); padding: 26px 30px 30px; display: flex; flex-direction: column; }
+.feat h3 { font-size: 38px; line-height: 1.15; font-weight: 800; margin-bottom: 12px; display: flex; gap: 18px; align-items: baseline; }
+.num { font-family: var(--pixel); font-size: 30px; background: var(--ink); color: var(--mint); padding: 10px 14px 8px; flex: none; position: relative; top: -4px; }
+.feat p { font-size: 29px; line-height: 1.34; }
+.feat p + p { margin-top: 10px; }
+.say { font-family: var(--vt); font-size: 40px; line-height: 1.05; background: var(--blue); color: #fff; padding: 2px 12px; white-space: nowrap; }
+.btnlbl { font-family: var(--pixel); font-size: 21px; border: 3px solid var(--ink); padding: 4px 8px; background: #fff; white-space: nowrap; position: relative; top: -3px; }
+.shot { margin: 16px auto 0; border: 4px solid var(--ink); display: block; width: 60%; }
+.shot.wide { width: 92%; }
+.stack { display: flex; flex-direction: column; gap: 36px; }
+.zonesrow { display: grid; grid-template-columns: 1fr 290px; gap: 26px; align-items: start; }
+.zonesrow img { width: 290px; border: 4px solid var(--ink); }
+
+/* Moat column */
+.moat li { list-style: none; padding-left: 64px; position: relative; margin-bottom: 22px; font-size: 28px; line-height: 1.33; }
+.moat li::before { content: attr(data-n); position: absolute; left: 0; top: 2px; font-family: var(--pixel); font-size: 26px; background: var(--pink); border: 4px solid var(--ink); width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; }
+.moat b { font-weight: 800; }
+.stat { display: flex; gap: 30px; align-items: center; background: var(--ink); color: var(--paper); padding: 22px 30px; margin-top: 6px; }
+.stat .big { font-family: var(--pixel); font-size: 76px; color: var(--mint); line-height: 1; flex: none; }
+.stat p { font-size: 26px; line-height: 1.28; }
+.runline { font-family: var(--vt); font-size: 38px; line-height: 1.1; background: var(--ink); color: var(--mint); padding: 14px 22px; margin: -12px 0 30px; }
+.run pre { font-family: var(--vt); font-size: 42px; line-height: 1.12; background: var(--ink); color: var(--mint); padding: 24px 28px; white-space: pre-wrap; }
+.run p { font-size: 28px; margin-top: 18px; }
+.colstack { display: flex; flex-direction: column; gap: 48px; }
+
+/* Built for CS students */
+.h .hlead { font-family: var(--sans); font-size: 31px; letter-spacing: 0; font-weight: 500; color: var(--ink-2); }
+.cs { padding: 28px 40px 30px; }
+.csgrid { display: grid; grid-template-columns: 430px 1fr 1.3fr 1.3fr 700px; gap: 30px; align-items: stretch; }
+.cshead h2 { font-family: var(--pixel); font-size: 44px; line-height: 1.35; letter-spacing: 1px; }
+.cshead h2 span { color: var(--pink); }
+.cshead p { font-size: 27px; line-height: 1.32; margin-top: 16px; color: var(--ink-2); }
+.cs .box { border: 4px solid var(--ink); padding: 18px 22px 20px; }
+.cs .box h4 { font-family: var(--pixel); font-size: 21px; letter-spacing: 1px; line-height: 1.3; margin-bottom: 12px; color: var(--blue); }
+.cs .box p { font-size: 26px; line-height: 1.32; }
+.cs .plain { background: var(--paper); border-color: var(--muted); color: #55516F; }
+.cs .plain h4 { color: #77739A; }
+.cs .dev { background: var(--mint-l); }
+.cs .eye { background: var(--gold-l); }
+.cs .why { background: var(--ink); color: var(--paper); padding: 22px 28px; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+.cs .why .big { font-family: var(--pixel); font-size: 70px; color: var(--mint); line-height: 1; }
+.cs .why p { font-size: 25px; line-height: 1.32; }
+.cs .why b { color: var(--mint); }
+
+/* Architecture */
+.arch svg { width: 94%; height: auto; display: block; margin: 0 auto; }
+.arch .legend { font-size: 26px; margin-top: 18px; color: var(--ink-2); }
+
+/* AI tooling */
+.ai h4, .score h4 { font-family: var(--pixel); font-size: 24px; letter-spacing: 1px; margin: 6px 0 18px; color: var(--blue); }
+.ai ul, .score ul { list-style: none; }
+.ai li, .score li { position: relative; padding-left: 34px; margin-bottom: 12px; font-size: 27px; line-height: 1.3; }
+.ai li::before, .score li::before { content: ''; position: absolute; left: 0; top: 14px; width: 16px; height: 16px; background: var(--mint); border: 3px solid var(--ink); }
+.ai h4 + ul { margin-bottom: 22px; }
+.hero code { background: var(--ink-3); color: var(--mint); }
+code { font-family: var(--vt); font-size: 1.25em; line-height: 1; background: var(--blue-l); padding: 0 6px; }
+
+/* Scorecard */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 20px; }
+.tile { border: 4px solid var(--ink); padding: 18px 22px 20px; background: var(--mint-l); }
+.tile:nth-child(2) { background: var(--blue-l); }
+.tile:nth-child(3) { background: var(--gold-l); }
+.tile:nth-child(4) { background: var(--pink-l); }
+.tile .n { font-family: var(--pixel); font-size: 48px; line-height: 1.1; }
+.tile .l { font-size: 24px; line-height: 1.25; margin-top: 8px; }
+.score li { font-size: 26px; margin-bottom: 10px; }
+
+/* Benchmark */
+.bench .req { font-family: var(--vt); font-size: 46px; line-height: 1.05; letter-spacing: 0; background: var(--blue); color: #fff; padding: 6px 18px; margin-left: 12px; }
+.bench p { font-size: 27px; line-height: 1.32; }
+.bench > .benchgrid > div:last-child td { padding: 11px 14px; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 20px; font-size: 28px; }
+th { font-size: 23px; text-align: left; font-weight: 800; padding: 12px 14px; border-bottom: 5px solid var(--ink); vertical-align: bottom; line-height: 1.2; }
+td { padding: 13px 14px; border-bottom: 3px solid var(--muted); vertical-align: middle; }
+td.c, th.c { text-align: center; }
+td .k { display: block; font-size: 22px; color: var(--ink-3); line-height: 1.2; margin-top: 4px; }
+tr.us td { background: var(--mint-l); font-weight: 800; }
+.good { color: #1E7A47; font-weight: 800; }
+.bad { color: #C2185B; font-weight: 800; }
+.howto { border: 4px solid var(--ink); background: var(--gold-l); padding: 12px 24px 14px; margin-top: 14px; }
+.howto h4 { font-family: var(--pixel); font-size: 21px; letter-spacing: 1px; color: var(--blue); margin-bottom: 10px; }
+.bench .howto p { font-size: 25px; line-height: 1.32; }
+.bench .howto p + p { margin-top: 8px; }
+.risky { font-size: 24px; margin: 12px 0 0; }
+.risky th { font-size: 21px; padding: 10px 12px; }
+.risky td { padding: 11px 12px; line-height: 1.28; vertical-align: middle; }
+.risky td:first-child { white-space: nowrap; }
+.risky td.c { font-size: 23px; white-space: nowrap; }
+.risky code { font-size: 1.3em; background: none; padding: 0; }
+.bench .n { color: #9A6400; }
+.bench .r { color: #C2185B; }
+th .n, th .r { font-weight: 800; }
+.fine { font-size: 24px !important; color: var(--ink-3); margin-top: 10px; }
+
+.foot { display: flex; justify-content: space-between; padding: 0 72px 40px; font-size: 24px; color: var(--ink-3); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="hero">
+    <div>
+      <div class="kicker">CS 4501 · STARTUP · BETA</div>
+      <div class="brand">
+        <svg id="dino" viewBox="0 0 22 18" shape-rendering="crispEdges" aria-label="The Cleanasaurus dino"></svg>
+        <div class="title">CLEANASAURUS</div>
+      </div>
+      <p class="tagline">Tell the dino which projects you're done with: it <em>frees the space</em> and <em>proves every deleted byte can come back</em>.</p>
+      <p class="sub">Every class, project, and hackathon leaves fossils on your Mac: <code>node_modules</code>, venvs, Xcode builds, Docker images, model caches. <b>The dino digs them up.</b></p>
+      <div class="team">
+        <div class="member"><b>NATE KIM</b></div>
+        <div class="member"><b>NATE PARK</b></div>
+        <div class="member"><b>WESLEY CHANG</b></div>
+      </div>
+    </div>
+    <div class="qrcard">
+      <svg id="qr" viewBox="0 0 35 35" shape-rendering="crispEdges"><rect width="35" height="35" fill="#fff"/><g fill="#1B1A2E"><rect x="1" y="1" width="1.02" height="1.02"/><rect x="2" y="1" width="1.02" height="1.02"/><rect x="3" y="1" width="1.02" height="1.02"/><rect x="4" y="1" width="1.02" height="1.02"/><rect x="5" y="1" width="1.02" height="1.02"/><rect x="6" y="1" width="1.02" height="1.02"/><rect x="7" y="1" width="1.02" height="1.02"/><rect x="10" y="1" width="1.02" height="1.02"/><rect x="11" y="1" width="1.02" height="1.02"/><rect x="12" y="1" width="1.02" height="1.02"/><rect x="14" y="1" width="1.02" height="1.02"/><rect x="18" y="1" width="1.02" height="1.02"/><rect x="20" y="1" width="1.02" height="1.02"/><rect x="21" y="1" width="1.02" height="1.02"/><rect x="24" y="1" width="1.02" height="1.02"/><rect x="27" y="1" width="1.02" height="1.02"/><rect x="28" y="1" width="1.02" height="1.02"/><rect x="29" y="1" width="1.02" height="1.02"/><rect x="30" y="1" width="1.02" height="1.02"/><rect x="31" y="1" width="1.02" height="1.02"/><rect x="32" y="1" width="1.02" height="1.02"/><rect x="33" y="1" width="1.02" height="1.02"/><rect x="1" y="2" width="1.02" height="1.02"/><rect x="7" y="2" width="1.02" height="1.02"/><rect x="10" y="2" width="1.02" height="1.02"/><rect x="11" y="2" width="1.02" height="1.02"/><rect x="12" y="2" width="1.02" height="1.02"/><rect x="14" y="2" width="1.02" height="1.02"/><rect x="15" y="2" width="1.02" height="1.02"/><rect x="16" y="2" width="1.02" height="1.02"/><rect x="18" y="2" width="1.02" height="1.02"/><rect x="21" y="2" width="1.02" height="1.02"/><rect x="23" y="2" width="1.02" height="1.02"/><rect x="27" y="2" width="1.02" height="1.02"/><rect x="33" y="2" width="1.02" height="1.02"/><rect x="1" y="3" width="1.02" height="1.02"/><rect x="3" y="3" width="1.02" height="1.02"/><rect x="4" y="3" width="1.02" height="1.02"/><rect x="5" y="3" width="1.02" height="1.02"/><rect x="7" y="3" width="1.02" height="1.02"/><rect x="9" y="3" width="1.02" height="1.02"/><rect x="10" y="3" width="1.02" height="1.02"/><rect x="11" y="3" width="1.02" height="1.02"/><rect x="14" y="3" width="1.02" height="1.02"/><rect x="17" y="3" width="1.02" height="1.02"/><rect x="18" y="3" width="1.02" height="1.02"/><rect x="19" y="3" width="1.02" height="1.02"/><rect x="27" y="3" width="1.02" height="1.02"/><rect x="29" y="3" width="1.02" height="1.02"/><rect x="30" y="3" width="1.02" height="1.02"/><rect x="31" y="3" width="1.02" height="1.02"/><rect x="33" y="3" width="1.02" height="1.02"/><rect x="1" y="4" width="1.02" height="1.02"/><rect x="3" y="4" width="1.02" height="1.02"/><rect x="4" y="4" width="1.02" height="1.02"/><rect x="5" y="4" width="1.02" height="1.02"/><rect x="7" y="4" width="1.02" height="1.02"/><rect x="9" y="4" width="1.02" height="1.02"/><rect x="15" y="4" width="1.02" height="1.02"/><rect x="16" y="4" width="1.02" height="1.02"/><rect x="17" y="4" width="1.02" height="1.02"/><rect x="21" y="4" width="1.02" height="1.02"/><rect x="22" y="4" width="1.02" height="1.02"/><rect x="23" y="4" width="1.02" height="1.02"/><rect x="25" y="4" width="1.02" height="1.02"/><rect x="27" y="4" width="1.02" height="1.02"/><rect x="29" y="4" width="1.02" height="1.02"/><rect x="30" y="4" width="1.02" height="1.02"/><rect x="31" y="4" width="1.02" height="1.02"/><rect x="33" y="4" width="1.02" height="1.02"/><rect x="1" y="5" width="1.02" height="1.02"/><rect x="3" y="5" width="1.02" height="1.02"/><rect x="4" y="5" width="1.02" height="1.02"/><rect x="5" y="5" width="1.02" height="1.02"/><rect x="7" y="5" width="1.02" height="1.02"/><rect x="9" y="5" width="1.02" height="1.02"/><rect x="11" y="5" width="1.02" height="1.02"/><rect x="13" y="5" width="1.02" height="1.02"/><rect x="14" y="5" width="1.02" height="1.02"/><rect x="16" y="5" width="1.02" height="1.02"/><rect x="19" y="5" width="1.02" height="1.02"/><rect x="22" y="5" width="1.02" height="1.02"/><rect x="25" y="5" width="1.02" height="1.02"/><rect x="27" y="5" width="1.02" height="1.02"/><rect x="29" y="5" width="1.02" height="1.02"/><rect x="30" y="5" width="1.02" height="1.02"/><rect x="31" y="5" width="1.02" height="1.02"/><rect x="33" y="5" width="1.02" height="1.02"/><rect x="1" y="6" width="1.02" height="1.02"/><rect x="7" y="6" width="1.02" height="1.02"/><rect x="9" y="6" width="1.02" height="1.02"/><rect x="10" y="6" width="1.02" height="1.02"/><rect x="12" y="6" width="1.02" height="1.02"/><rect x="13" y="6" width="1.02" height="1.02"/><rect x="14" y="6" width="1.02" height="1.02"/><rect x="15" y="6" width="1.02" height="1.02"/><rect x="16" y="6" width="1.02" height="1.02"/><rect x="17" y="6" width="1.02" height="1.02"/><rect x="21" y="6" width="1.02" height="1.02"/><rect x="25" y="6" width="1.02" height="1.02"/><rect x="27" y="6" width="1.02" height="1.02"/><rect x="33" y="6" width="1.02" height="1.02"/><rect x="1" y="7" width="1.02" height="1.02"/><rect x="2" y="7" width="1.02" height="1.02"/><rect x="3" y="7" width="1.02" height="1.02"/><rect x="4" y="7" width="1.02" height="1.02"/><rect x="5" y="7" width="1.02" height="1.02"/><rect x="6" y="7" width="1.02" height="1.02"/><rect x="7" y="7" width="1.02" height="1.02"/><rect x="9" y="7" width="1.02" height="1.02"/><rect x="11" y="7" width="1.02" height="1.02"/><rect x="13" y="7" width="1.02" height="1.02"/><rect x="15" y="7" width="1.02" height="1.02"/><rect x="17" y="7" width="1.02" height="1.02"/><rect x="19" y="7" width="1.02" height="1.02"/><rect x="21" y="7" width="1.02" height="1.02"/><rect x="23" y="7" width="1.02" height="1.02"/><rect x="25" y="7" width="1.02" height="1.02"/><rect x="27" y="7" width="1.02" height="1.02"/><rect x="28" y="7" width="1.02" height="1.02"/><rect x="29" y="7" width="1.02" height="1.02"/><rect x="30" y="7" width="1.02" height="1.02"/><rect x="31" y="7" width="1.02" height="1.02"/><rect x="32" y="7" width="1.02" height="1.02"/><rect x="33" y="7" width="1.02" height="1.02"/><rect x="9" y="8" width="1.02" height="1.02"/><rect x="10" y="8" width="1.02" height="1.02"/><rect x="13" y="8" width="1.02" height="1.02"/><rect x="15" y="8" width="1.02" height="1.02"/><rect x="16" y="8" width="1.02" height="1.02"/><rect x="19" y="8" width="1.02" height="1.02"/><rect x="22" y="8" width="1.02" height="1.02"/><rect x="25" y="8" width="1.02" height="1.02"/><rect x="1" y="9" width="1.02" height="1.02"/><rect x="3" y="9" width="1.02" height="1.02"/><rect x="4" y="9" width="1.02" height="1.02"/><rect x="5" y="9" width="1.02" height="1.02"/><rect x="6" y="9" width="1.02" height="1.02"/><rect x="7" y="9" width="1.02" height="1.02"/><rect x="10" y="9" width="1.02" height="1.02"/><rect x="11" y="9" width="1.02" height="1.02"/><rect x="14" y="9" width="1.02" height="1.02"/><rect x="15" y="9" width="1.02" height="1.02"/><rect x="16" y="9" width="1.02" height="1.02"/><rect x="17" y="9" width="1.02" height="1.02"/><rect x="18" y="9" width="1.02" height="1.02"/><rect x="27" y="9" width="1.02" height="1.02"/><rect x="28" y="9" width="1.02" height="1.02"/><rect x="29" y="9" width="1.02" height="1.02"/><rect x="30" y="9" width="1.02" height="1.02"/><rect x="31" y="9" width="1.02" height="1.02"/><rect x="2" y="10" width="1.02" height="1.02"/><rect x="3" y="10" width="1.02" height="1.02"/><rect x="5" y="10" width="1.02" height="1.02"/><rect x="6" y="10" width="1.02" height="1.02"/><rect x="8" y="10" width="1.02" height="1.02"/><rect x="9" y="10" width="1.02" height="1.02"/><rect x="19" y="10" width="1.02" height="1.02"/><rect x="20" y="10" width="1.02" height="1.02"/><rect x="21" y="10" width="1.02" height="1.02"/><rect x="22" y="10" width="1.02" height="1.02"/><rect x="24" y="10" width="1.02" height="1.02"/><rect x="27" y="10" width="1.02" height="1.02"/><rect x="28" y="10" width="1.02" height="1.02"/><rect x="30" y="10" width="1.02" height="1.02"/><rect x="31" y="10" width="1.02" height="1.02"/><rect x="32" y="10" width="1.02" height="1.02"/><rect x="33" y="10" width="1.02" height="1.02"/><rect x="1" y="11" width="1.02" height="1.02"/><rect x="2" y="11" width="1.02" height="1.02"/><rect x="3" y="11" width="1.02" height="1.02"/><rect x="5" y="11" width="1.02" height="1.02"/><rect x="6" y="11" width="1.02" height="1.02"/><rect x="7" y="11" width="1.02" height="1.02"/><rect x="10" y="11" width="1.02" height="1.02"/><rect x="16" y="11" width="1.02" height="1.02"/><rect x="17" y="11" width="1.02" height="1.02"/><rect x="19" y="11" width="1.02" height="1.02"/><rect x="22" y="11" width="1.02" height="1.02"/><rect x="25" y="11" width="1.02" height="1.02"/><rect x="26" y="11" width="1.02" height="1.02"/><rect x="29" y="11" width="1.02" height="1.02"/><rect x="31" y="11" width="1.02" height="1.02"/><rect x="1" y="12" width="1.02" height="1.02"/><rect x="8" y="12" width="1.02" height="1.02"/><rect x="10" y="12" width="1.02" height="1.02"/><rect x="12" y="12" width="1.02" height="1.02"/><rect x="15" y="12" width="1.02" height="1.02"/><rect x="16" y="12" width="1.02" height="1.02"/><rect x="20" y="12" width="1.02" height="1.02"/><rect x="21" y="12" width="1.02" height="1.02"/><rect x="22" y="12" width="1.02" height="1.02"/><rect x="23" y="12" width="1.02" height="1.02"/><rect x="25" y="12" width="1.02" height="1.02"/><rect x="29" y="12" width="1.02" height="1.02"/><rect x="30" y="12" width="1.02" height="1.02"/><rect x="31" y="12" width="1.02" height="1.02"/><rect x="1" y="13" width="1.02" height="1.02"/><rect x="4" y="13" width="1.02" height="1.02"/><rect x="5" y="13" width="1.02" height="1.02"/><rect x="6" y="13" width="1.02" height="1.02"/><rect x="7" y="13" width="1.02" height="1.02"/><rect x="9" y="13" width="1.02" height="1.02"/><rect x="10" y="13" width="1.02" height="1.02"/><rect x="11" y="13" width="1.02" height="1.02"/><rect x="13" y="13" width="1.02" height="1.02"/><rect x="16" y="13" width="1.02" height="1.02"/><rect x="19" y="13" width="1.02" height="1.02"/><rect x="20" y="13" width="1.02" height="1.02"/><rect x="22" y="13" width="1.02" height="1.02"/><rect x="24" y="13" width="1.02" height="1.02"/><rect x="26" y="13" width="1.02" height="1.02"/><rect x="29" y="13" width="1.02" height="1.02"/><rect x="30" y="13" width="1.02" height="1.02"/><rect x="32" y="13" width="1.02" height="1.02"/><rect x="1" y="14" width="1.02" height="1.02"/><rect x="3" y="14" width="1.02" height="1.02"/><rect x="4" y="14" width="1.02" height="1.02"/><rect x="5" y="14" width="1.02" height="1.02"/><rect x="10" y="14" width="1.02" height="1.02"/><rect x="13" y="14" width="1.02" height="1.02"/><rect x="15" y="14" width="1.02" height="1.02"/><rect x="16" y="14" width="1.02" height="1.02"/><rect x="17" y="14" width="1.02" height="1.02"/><rect x="21" y="14" width="1.02" height="1.02"/><rect x="23" y="14" width="1.02" height="1.02"/><rect x="24" y="14" width="1.02" height="1.02"/><rect x="27" y="14" width="1.02" height="1.02"/><rect x="30" y="14" width="1.02" height="1.02"/><rect x="31" y="14" width="1.02" height="1.02"/><rect x="32" y="14" width="1.02" height="1.02"/><rect x="33" y="14" width="1.02" height="1.02"/><rect x="1" y="15" width="1.02" height="1.02"/><rect x="2" y="15" width="1.02" height="1.02"/><rect x="5" y="15" width="1.02" height="1.02"/><rect x="6" y="15" width="1.02" height="1.02"/><rect x="7" y="15" width="1.02" height="1.02"/><rect x="9" y="15" width="1.02" height="1.02"/><rect x="11" y="15" width="1.02" height="1.02"/><rect x="12" y="15" width="1.02" height="1.02"/><rect x="14" y="15" width="1.02" height="1.02"/><rect x="20" y="15" width="1.02" height="1.02"/><rect x="23" y="15" width="1.02" height="1.02"/><rect x="26" y="15" width="1.02" height="1.02"/><rect x="27" y="15" width="1.02" height="1.02"/><rect x="29" y="15" width="1.02" height="1.02"/><rect x="30" y="15" width="1.02" height="1.02"/><rect x="31" y="15" width="1.02" height="1.02"/><rect x="32" y="15" width="1.02" height="1.02"/><rect x="6" y="16" width="1.02" height="1.02"/><rect x="8" y="16" width="1.02" height="1.02"/><rect x="9" y="16" width="1.02" height="1.02"/><rect x="10" y="16" width="1.02" height="1.02"/><rect x="11" y="16" width="1.02" height="1.02"/><rect x="14" y="16" width="1.02" height="1.02"/><rect x="17" y="16" width="1.02" height="1.02"/><rect x="20" y="16" width="1.02" height="1.02"/><rect x="21" y="16" width="1.02" height="1.02"/><rect x="22" y="16" width="1.02" height="1.02"/><rect x="26" y="16" width="1.02" height="1.02"/><rect x="27" y="16" width="1.02" height="1.02"/><rect x="28" y="16" width="1.02" height="1.02"/><rect x="31" y="16" width="1.02" height="1.02"/><rect x="2" y="17" width="1.02" height="1.02"/><rect x="3" y="17" width="1.02" height="1.02"/><rect x="4" y="17" width="1.02" height="1.02"/><rect x="5" y="17" width="1.02" height="1.02"/><rect x="7" y="17" width="1.02" height="1.02"/><rect x="8" y="17" width="1.02" height="1.02"/><rect x="11" y="17" width="1.02" height="1.02"/><rect x="12" y="17" width="1.02" height="1.02"/><rect x="13" y="17" width="1.02" height="1.02"/><rect x="14" y="17" width="1.02" height="1.02"/><rect x="15" y="17" width="1.02" height="1.02"/><rect x="17" y="17" width="1.02" height="1.02"/><rect x="18" y="17" width="1.02" height="1.02"/><rect x="20" y="17" width="1.02" height="1.02"/><rect x="23" y="17" width="1.02" height="1.02"/><rect x="25" y="17" width="1.02" height="1.02"/><rect x="26" y="17" width="1.02" height="1.02"/><rect x="28" y="17" width="1.02" height="1.02"/><rect x="29" y="17" width="1.02" height="1.02"/><rect x="30" y="17" width="1.02" height="1.02"/><rect x="33" y="17" width="1.02" height="1.02"/><rect x="3" y="18" width="1.02" height="1.02"/><rect x="5" y="18" width="1.02" height="1.02"/><rect x="6" y="18" width="1.02" height="1.02"/><rect x="9" y="18" width="1.02" height="1.02"/><rect x="10" y="18" width="1.02" height="1.02"/><rect x="11" y="18" width="1.02" height="1.02"/><rect x="14" y="18" width="1.02" height="1.02"/><rect x="15" y="18" width="1.02" height="1.02"/><rect x="18" y="18" width="1.02" height="1.02"/><rect x="19" y="18" width="1.02" height="1.02"/><rect x="20" y="18" width="1.02" height="1.02"/><rect x="21" y="18" width="1.02" height="1.02"/><rect x="24" y="18" width="1.02" height="1.02"/><rect x="27" y="18" width="1.02" height="1.02"/><rect x="28" y="18" width="1.02" height="1.02"/><rect x="30" y="18" width="1.02" height="1.02"/><rect x="31" y="18" width="1.02" height="1.02"/><rect x="32" y="18" width="1.02" height="1.02"/><rect x="33" y="18" width="1.02" height="1.02"/><rect x="1" y="19" width="1.02" height="1.02"/><rect x="2" y="19" width="1.02" height="1.02"/><rect x="7" y="19" width="1.02" height="1.02"/><rect x="8" y="19" width="1.02" height="1.02"/><rect x="11" y="19" width="1.02" height="1.02"/><rect x="13" y="19" width="1.02" height="1.02"/><rect x="14" y="19" width="1.02" height="1.02"/><rect x="15" y="19" width="1.02" height="1.02"/><rect x="16" y="19" width="1.02" height="1.02"/><rect x="18" y="19" width="1.02" height="1.02"/><rect x="21" y="19" width="1.02" height="1.02"/><rect x="23" y="19" width="1.02" height="1.02"/><rect x="25" y="19" width="1.02" height="1.02"/><rect x="28" y="19" width="1.02" height="1.02"/><rect x="29" y="19" width="1.02" height="1.02"/><rect x="31" y="19" width="1.02" height="1.02"/><rect x="2" y="20" width="1.02" height="1.02"/><rect x="4" y="20" width="1.02" height="1.02"/><rect x="5" y="20" width="1.02" height="1.02"/><rect x="6" y="20" width="1.02" height="1.02"/><rect x="8" y="20" width="1.02" height="1.02"/><rect x="9" y="20" width="1.02" height="1.02"/><rect x="11" y="20" width="1.02" height="1.02"/><rect x="14" y="20" width="1.02" height="1.02"/><rect x="15" y="20" width="1.02" height="1.02"/><rect x="16" y="20" width="1.02" height="1.02"/><rect x="17" y="20" width="1.02" height="1.02"/><rect x="18" y="20" width="1.02" height="1.02"/><rect x="19" y="20" width="1.02" height="1.02"/><rect x="20" y="20" width="1.02" height="1.02"/><rect x="21" y="20" width="1.02" height="1.02"/><rect x="26" y="20" width="1.02" height="1.02"/><rect x="28" y="20" width="1.02" height="1.02"/><rect x="29" y="20" width="1.02" height="1.02"/><rect x="30" y="20" width="1.02" height="1.02"/><rect x="31" y="20" width="1.02" height="1.02"/><rect x="32" y="20" width="1.02" height="1.02"/><rect x="33" y="20" width="1.02" height="1.02"/><rect x="4" y="21" width="1.02" height="1.02"/><rect x="7" y="21" width="1.02" height="1.02"/><rect x="8" y="21" width="1.02" height="1.02"/><rect x="10" y="21" width="1.02" height="1.02"/><rect x="11" y="21" width="1.02" height="1.02"/><rect x="12" y="21" width="1.02" height="1.02"/><rect x="14" y="21" width="1.02" height="1.02"/><rect x="16" y="21" width="1.02" height="1.02"/><rect x="17" y="21" width="1.02" height="1.02"/><rect x="20" y="21" width="1.02" height="1.02"/><rect x="21" y="21" width="1.02" height="1.02"/><rect x="22" y="21" width="1.02" height="1.02"/><rect x="23" y="21" width="1.02" height="1.02"/><rect x="26" y="21" width="1.02" height="1.02"/><rect x="29" y="21" width="1.02" height="1.02"/><rect x="30" y="21" width="1.02" height="1.02"/><rect x="1" y="22" width="1.02" height="1.02"/><rect x="3" y="22" width="1.02" height="1.02"/><rect x="4" y="22" width="1.02" height="1.02"/><rect x="5" y="22" width="1.02" height="1.02"/><rect x="9" y="22" width="1.02" height="1.02"/><rect x="10" y="22" width="1.02" height="1.02"/><rect x="11" y="22" width="1.02" height="1.02"/><rect x="12" y="22" width="1.02" height="1.02"/><rect x="14" y="22" width="1.02" height="1.02"/><rect x="16" y="22" width="1.02" height="1.02"/><rect x="18" y="22" width="1.02" height="1.02"/><rect x="19" y="22" width="1.02" height="1.02"/><rect x="22" y="22" width="1.02" height="1.02"/><rect x="24" y="22" width="1.02" height="1.02"/><rect x="26" y="22" width="1.02" height="1.02"/><rect x="27" y="22" width="1.02" height="1.02"/><rect x="31" y="22" width="1.02" height="1.02"/><rect x="33" y="22" width="1.02" height="1.02"/><rect x="1" y="23" width="1.02" height="1.02"/><rect x="3" y="23" width="1.02" height="1.02"/><rect x="4" y="23" width="1.02" height="1.02"/><rect x="7" y="23" width="1.02" height="1.02"/><rect x="11" y="23" width="1.02" height="1.02"/><rect x="12" y="23" width="1.02" height="1.02"/><rect x="15" y="23" width="1.02" height="1.02"/><rect x="16" y="23" width="1.02" height="1.02"/><rect x="17" y="23" width="1.02" height="1.02"/><rect x="18" y="23" width="1.02" height="1.02"/><rect x="19" y="23" width="1.02" height="1.02"/><rect x="21" y="23" width="1.02" height="1.02"/><rect x="25" y="23" width="1.02" height="1.02"/><rect x="26" y="23" width="1.02" height="1.02"/><rect x="29" y="23" width="1.02" height="1.02"/><rect x="31" y="23" width="1.02" height="1.02"/><rect x="32" y="23" width="1.02" height="1.02"/><rect x="1" y="24" width="1.02" height="1.02"/><rect x="4" y="24" width="1.02" height="1.02"/><rect x="6" y="24" width="1.02" height="1.02"/><rect x="8" y="24" width="1.02" height="1.02"/><rect x="11" y="24" width="1.02" height="1.02"/><rect x="12" y="24" width="1.02" height="1.02"/><rect x="14" y="24" width="1.02" height="1.02"/><rect x="15" y="24" width="1.02" height="1.02"/><rect x="16" y="24" width="1.02" height="1.02"/><rect x="22" y="24" width="1.02" height="1.02"/><rect x="23" y="24" width="1.02" height="1.02"/><rect x="26" y="24" width="1.02" height="1.02"/><rect x="27" y="24" width="1.02" height="1.02"/><rect x="29" y="24" width="1.02" height="1.02"/><rect x="31" y="24" width="1.02" height="1.02"/><rect x="1" y="25" width="1.02" height="1.02"/><rect x="5" y="25" width="1.02" height="1.02"/><rect x="7" y="25" width="1.02" height="1.02"/><rect x="11" y="25" width="1.02" height="1.02"/><rect x="12" y="25" width="1.02" height="1.02"/><rect x="13" y="25" width="1.02" height="1.02"/><rect x="15" y="25" width="1.02" height="1.02"/><rect x="16" y="25" width="1.02" height="1.02"/><rect x="17" y="25" width="1.02" height="1.02"/><rect x="18" y="25" width="1.02" height="1.02"/><rect x="23" y="25" width="1.02" height="1.02"/><rect x="25" y="25" width="1.02" height="1.02"/><rect x="26" y="25" width="1.02" height="1.02"/><rect x="27" y="25" width="1.02" height="1.02"/><rect x="28" y="25" width="1.02" height="1.02"/><rect x="29" y="25" width="1.02" height="1.02"/><rect x="30" y="25" width="1.02" height="1.02"/><rect x="32" y="25" width="1.02" height="1.02"/><rect x="33" y="25" width="1.02" height="1.02"/><rect x="9" y="26" width="1.02" height="1.02"/><rect x="10" y="26" width="1.02" height="1.02"/><rect x="13" y="26" width="1.02" height="1.02"/><rect x="19" y="26" width="1.02" height="1.02"/><rect x="20" y="26" width="1.02" height="1.02"/><rect x="22" y="26" width="1.02" height="1.02"/><rect x="24" y="26" width="1.02" height="1.02"/><rect x="25" y="26" width="1.02" height="1.02"/><rect x="29" y="26" width="1.02" height="1.02"/><rect x="31" y="26" width="1.02" height="1.02"/><rect x="32" y="26" width="1.02" height="1.02"/><rect x="33" y="26" width="1.02" height="1.02"/><rect x="1" y="27" width="1.02" height="1.02"/><rect x="2" y="27" width="1.02" height="1.02"/><rect x="3" y="27" width="1.02" height="1.02"/><rect x="4" y="27" width="1.02" height="1.02"/><rect x="5" y="27" width="1.02" height="1.02"/><rect x="6" y="27" width="1.02" height="1.02"/><rect x="7" y="27" width="1.02" height="1.02"/><rect x="10" y="27" width="1.02" height="1.02"/><rect x="11" y="27" width="1.02" height="1.02"/><rect x="12" y="27" width="1.02" height="1.02"/><rect x="13" y="27" width="1.02" height="1.02"/><rect x="14" y="27" width="1.02" height="1.02"/><rect x="16" y="27" width="1.02" height="1.02"/><rect x="17" y="27" width="1.02" height="1.02"/><rect x="19" y="27" width="1.02" height="1.02"/><rect x="21" y="27" width="1.02" height="1.02"/><rect x="22" y="27" width="1.02" height="1.02"/><rect x="24" y="27" width="1.02" height="1.02"/><rect x="25" y="27" width="1.02" height="1.02"/><rect x="27" y="27" width="1.02" height="1.02"/><rect x="29" y="27" width="1.02" height="1.02"/><rect x="31" y="27" width="1.02" height="1.02"/><rect x="32" y="27" width="1.02" height="1.02"/><rect x="1" y="28" width="1.02" height="1.02"/><rect x="7" y="28" width="1.02" height="1.02"/><rect x="9" y="28" width="1.02" height="1.02"/><rect x="16" y="28" width="1.02" height="1.02"/><rect x="17" y="28" width="1.02" height="1.02"/><rect x="21" y="28" width="1.02" height="1.02"/><rect x="22" y="28" width="1.02" height="1.02"/><rect x="23" y="28" width="1.02" height="1.02"/><rect x="24" y="28" width="1.02" height="1.02"/><rect x="25" y="28" width="1.02" height="1.02"/><rect x="29" y="28" width="1.02" height="1.02"/><rect x="30" y="28" width="1.02" height="1.02"/><rect x="31" y="28" width="1.02" height="1.02"/><rect x="32" y="28" width="1.02" height="1.02"/><rect x="33" y="28" width="1.02" height="1.02"/><rect x="1" y="29" width="1.02" height="1.02"/><rect x="3" y="29" width="1.02" height="1.02"/><rect x="4" y="29" width="1.02" height="1.02"/><rect x="5" y="29" width="1.02" height="1.02"/><rect x="7" y="29" width="1.02" height="1.02"/><rect x="9" y="29" width="1.02" height="1.02"/><rect x="12" y="29" width="1.02" height="1.02"/><rect x="14" y="29" width="1.02" height="1.02"/><rect x="15" y="29" width="1.02" height="1.02"/><rect x="19" y="29" width="1.02" height="1.02"/><rect x="20" y="29" width="1.02" height="1.02"/><rect x="22" y="29" width="1.02" height="1.02"/><rect x="25" y="29" width="1.02" height="1.02"/><rect x="26" y="29" width="1.02" height="1.02"/><rect x="27" y="29" width="1.02" height="1.02"/><rect x="28" y="29" width="1.02" height="1.02"/><rect x="29" y="29" width="1.02" height="1.02"/><rect x="30" y="29" width="1.02" height="1.02"/><rect x="1" y="30" width="1.02" height="1.02"/><rect x="3" y="30" width="1.02" height="1.02"/><rect x="4" y="30" width="1.02" height="1.02"/><rect x="5" y="30" width="1.02" height="1.02"/><rect x="7" y="30" width="1.02" height="1.02"/><rect x="9" y="30" width="1.02" height="1.02"/><rect x="11" y="30" width="1.02" height="1.02"/><rect x="12" y="30" width="1.02" height="1.02"/><rect x="13" y="30" width="1.02" height="1.02"/><rect x="16" y="30" width="1.02" height="1.02"/><rect x="17" y="30" width="1.02" height="1.02"/><rect x="18" y="30" width="1.02" height="1.02"/><rect x="21" y="30" width="1.02" height="1.02"/><rect x="23" y="30" width="1.02" height="1.02"/><rect x="24" y="30" width="1.02" height="1.02"/><rect x="25" y="30" width="1.02" height="1.02"/><rect x="26" y="30" width="1.02" height="1.02"/><rect x="29" y="30" width="1.02" height="1.02"/><rect x="31" y="30" width="1.02" height="1.02"/><rect x="33" y="30" width="1.02" height="1.02"/><rect x="1" y="31" width="1.02" height="1.02"/><rect x="3" y="31" width="1.02" height="1.02"/><rect x="4" y="31" width="1.02" height="1.02"/><rect x="5" y="31" width="1.02" height="1.02"/><rect x="7" y="31" width="1.02" height="1.02"/><rect x="9" y="31" width="1.02" height="1.02"/><rect x="10" y="31" width="1.02" height="1.02"/><rect x="11" y="31" width="1.02" height="1.02"/><rect x="13" y="31" width="1.02" height="1.02"/><rect x="14" y="31" width="1.02" height="1.02"/><rect x="19" y="31" width="1.02" height="1.02"/><rect x="20" y="31" width="1.02" height="1.02"/><rect x="23" y="31" width="1.02" height="1.02"/><rect x="27" y="31" width="1.02" height="1.02"/><rect x="28" y="31" width="1.02" height="1.02"/><rect x="30" y="31" width="1.02" height="1.02"/><rect x="31" y="31" width="1.02" height="1.02"/><rect x="1" y="32" width="1.02" height="1.02"/><rect x="7" y="32" width="1.02" height="1.02"/><rect x="10" y="32" width="1.02" height="1.02"/><rect x="11" y="32" width="1.02" height="1.02"/><rect x="12" y="32" width="1.02" height="1.02"/><rect x="13" y="32" width="1.02" height="1.02"/><rect x="15" y="32" width="1.02" height="1.02"/><rect x="17" y="32" width="1.02" height="1.02"/><rect x="20" y="32" width="1.02" height="1.02"/><rect x="21" y="32" width="1.02" height="1.02"/><rect x="22" y="32" width="1.02" height="1.02"/><rect x="23" y="32" width="1.02" height="1.02"/><rect x="24" y="32" width="1.02" height="1.02"/><rect x="29" y="32" width="1.02" height="1.02"/><rect x="30" y="32" width="1.02" height="1.02"/><rect x="31" y="32" width="1.02" height="1.02"/><rect x="1" y="33" width="1.02" height="1.02"/><rect x="2" y="33" width="1.02" height="1.02"/><rect x="3" y="33" width="1.02" height="1.02"/><rect x="4" y="33" width="1.02" height="1.02"/><rect x="5" y="33" width="1.02" height="1.02"/><rect x="6" y="33" width="1.02" height="1.02"/><rect x="7" y="33" width="1.02" height="1.02"/><rect x="9" y="33" width="1.02" height="1.02"/><rect x="14" y="33" width="1.02" height="1.02"/><rect x="15" y="33" width="1.02" height="1.02"/><rect x="18" y="33" width="1.02" height="1.02"/><rect x="20" y="33" width="1.02" height="1.02"/><rect x="23" y="33" width="1.02" height="1.02"/><rect x="24" y="33" width="1.02" height="1.02"/><rect x="25" y="33" width="1.02" height="1.02"/><rect x="27" y="33" width="1.02" height="1.02"/><rect x="28" y="33" width="1.02" height="1.02"/><rect x="30" y="33" width="1.02" height="1.02"/><rect x="31" y="33" width="1.02" height="1.02"/><rect x="32" y="33" width="1.02" height="1.02"/></g></svg>
+      <div class="scan">SCAN FOR THE REPO</div>
+      <div class="url">github.com/natekim416/<br>cs4501_startup</div>
+      <div class="note">Code, tests, run steps, and this benchmark</div>
+    </div>
+  </header>
+
+  <main class="body">
+
+    <!-- BUILT FOR DEVELOPERS -->
+    <section class="card span3 cs">
+      <div class="csgrid">
+        <div class="cshead">
+          <h2>BUILT FOR<br><span>DEVELOPERS</span></h2>
+          <p>Not a cleaner for everyone. It knows what fills a coder's Mac, and what's safe to throw out.</p>
+        </div>
+        <div class="box plain">
+          <h4>MOST PEOPLE'S MACS</h4>
+          <p>Space goes to photos, videos, downloads, and duplicate files. You can open them and decide for yourself, and any cleaner can help.</p>
+        </div>
+        <div class="box dev">
+          <h4>A DEVELOPER'S MAC</h4>
+          <p>Every coding project downloads its own <b>toolbox</b>: thousands of hidden files it needs to run, like <code>node_modules</code> (JavaScript), <code>.venv</code> (Python), Xcode builds (iPhone apps), Docker images, and AI models. Together they reach tens of gigabytes.</p>
+        </div>
+        <div class="box eye">
+          <h4>WHY IT TAKES A DEVELOPER'S EYE</h4>
+          <p>A toolbox is safe to delete only if it can be downloaded again exactly, which takes its <b>lockfile</b>: the saved list of exact versions. Some hide unsaved code or a password file. Cleanasaurus <b>checks like a developer would</b>, and saves the one command that rebuilds it.</p>
+        </div>
+        <div class="why">
+          <div class="big">27×</div>
+          <p>Our CS testers had a median <b>38 GB</b> of these toolboxes. That's 27× more than our first approach, a cleaner for everyone, freed for them (<b>1.4 GB</b>). And when non-coders tried it, 3 of 5 told us it felt too technical.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- USER GUIDE -->
+    <section class="card span2">
+      <h2 class="h">USER GUIDE <span class="tag">TRY THESE 5</span><span class="hlead">Try them at our table (demo folders loaded) or on your own Mac:</span></h2>
+      <div class="runline">git clone https://github.com/natekim416/cs4501_startup &amp;&amp; cd cs4501_startup/app &amp;&amp; npm install &amp;&amp; npm run dev-demo</div>
+      <div class="guide">
+        <div class="feat">
+          <h3><span class="num">1</span>Say what you're done with</h3>
+          <p>Pick the <b>code</b> folder and type <span class="say">I'm done with CS 3140 and the hackathon. Free up space.</span> Every build folder in the plan shows the command that rebuilds it. The hackathon is left out because it has uncommitted work. Press <span class="btnlbl">▸ APPROVE</span>.</p>
+          <img class="shot" src="plan.png" alt="">
+        </div>
+        <div class="feat">
+          <h3><span class="num">2</span>Where did my space go?</h3>
+          <p>Click the chip. You get totals for JavaScript, Python, Xcode, Docker, and ML caches, plus your largest projects. <b>Nothing changes</b> until you ask for a cleanup.</p>
+          <img class="shot" src="breakdown.png" alt="">
+        </div>
+        <div class="feat">
+          <h3><span class="num">3</span>Sort Downloads</h3>
+          <p>Pick <b>Downloads</b>, then <span class="say">Sort my school files by class</span>. Files move into class folders like <code>School/APMA3100</code>. Turn on <span class="btnlbl">PDF PAGE 1</span> to sort <i>Lecture 7.pdf</i> by the course code on its first page.</p>
+          <img class="shot wide" src="sort.png" alt="">
+        </div>
+        <div class="stack">
+          <div class="feat">
+            <h3><span class="num">4</span>Undo one thing, or rebuild</h3>
+            <p>After a run, press <span class="btnlbl">UNDO</span>, or open <b>Undo just one…</b> to put back a single file. A deleted build folder comes back with one click, using the command saved when it was deleted (<code>npm ci</code>, <code>yarn install</code>, <code>uv sync</code>).</p>
+          </div>
+          <div class="feat">
+            <h3><span class="num">5</span>Set your rules once</h3>
+            <div class="zonesrow">
+              <div>
+                <p>Mark folders <b>FREE</b>, <b>ASK</b>, or <b>NEVER</b>. Say <span class="say">always keep capstone-*</span> to protect projects in every future plan.</p>
+                <p><span class="btnlbl">LOCAL: ON</span> plans on the Mac, so not even file names leave it.</p>
+              </div>
+              <img src="zones.png" alt="">
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MOAT, AI TOOLING, SCORECARD -->
+    <div class="colstack" style="grid-row: span 2">
+      <section class="card moat">
+        <h2 class="h">COMPETITIVE MOAT</h2>
+        <ul>
+          <li data-n="1"><b>Proof before every delete.</b> A build folder goes only if its lockfile (the list of exact versions to re-download) is present and hashed, it's gitignored, git tracks nothing inside it, there's no uncommitted work, and it holds no secrets. Purge tools delete by age or by folder name.</li>
+          <li data-n="2"><b>Intent and memory, checked by code.</b> Claude maps "I'm done with CS 3140" to projects; plain code decides what may skip the 30-day rule. Saved answers ("always keep my capstone") carry into every plan. A chat box bolted onto an age-based purge still deletes by age.</li>
+          <li data-n="3"><b>Undo that survives deletion.</b> The exact rebuild command is saved, so a deleted folder comes back with one click. A record of never losing work builds trust a purge tool can't copy.</li>
+        </ul>
+      </section>
+    <section class="card ai">
+      <h2 class="h">AI TOOLING</h2>
+      <h4>IN THE APP</h4>
+      <ul>
+        <li><b>Claude Opus 5.5</b> (<code>claude-opus-5-5</code>) through the Anthropic Node SDK writes each plan as JSON in a fixed schema (structured outputs).</li>
+        <li><b>Self-correction loop:</b> the validator rejects unsafe steps and sends the reasons back to Claude, up to 3 tries.</li>
+        <li><b>Offline rules</b> when there's no key; <b>LOCAL</b> mode keeps everything on the Mac.</li>
+      </ul>
+      <h4>BUILDING IT</h4>
+      <ul>
+        <li><b>Claude Code</b> (Opus 5.5) wrote every test before its code, then most of the code, red → green.</li>
+        <li>A <b>grader subagent</b> reviewed frozen snapshots. Its findings, three red-team rounds, and a usability pass playing a CS student each became a failing test before the fix.</li>
+        <li><b>13 live tests</b> check Claude's judgment on tricky requests.</li>
+      </ul>
+    </section>
+    <section class="card score">
+      <h2 class="h">TEST SCORECARD</h2>
+      <div class="tiles">
+        <div class="tile"><div class="n">242</div><div class="l">automated tests, <b>242 pass</b>, 0 todo</div></div>
+        <div class="tile"><div class="n">97.6%</div><div class="l">line coverage of <code>backend/</code> (91.9% branches)</div></div>
+        <div class="tile"><div class="n">36</div><div class="l">end-to-end UI steps clicking the real app window</div></div>
+        <div class="tile"><div class="n">11/13</div><div class="l">live tests against real Claude passed on the Beta run</div></div>
+      </div>
+      <h4>BY TYPE</h4>
+      <ul>
+        <li>138 acceptance tests for the 30 user stories</li>
+        <li>35 security tests from red-team rounds</li>
+        <li>31 regression and usability · 31 engine and unit · 7 Claude-planner tests with a fake client</li>
+      </ul>
+      <h4>AUTHORSHIP</h4>
+      <ul>
+        <li>100% drafted by Claude Code. Every story's tests were seen failing before its code (red and green runs saved in <code>tdd/</code>).</li>
+        <li>Checked by AI review: 25+ tests fixed after review.</li>
+      </ul>
+    </section>
+    </div>
+
+    <!-- ARCHITECTURE -->
+    <section class="card span2 arch">
+      <h2 class="h">ARCHITECTURE <span class="tag">ELECTRON · NODE 22 · CLAUDE</span></h2>
+      <svg viewBox="0 0 2120 722" font-family="Avenir Next, Helvetica Neue, Helvetica, sans-serif">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1B1A2E"/></marker>
+          <marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#C2185B"/></marker>
+        </defs>
+        <!-- top row -->
+        <g stroke="#1B1A2E" stroke-width="5">
+          <rect x="4" y="4" width="640" height="124" fill="#E4E6F7"/>
+          <rect x="744" y="4" width="560" height="124" fill="#fff"/>
+          <rect x="1404" y="4" width="712" height="124" fill="#fff"/>
+        </g>
+        <g fill="#1B1A2E">
+          <text x="324" y="56" font-size="36" font-weight="800" text-anchor="middle">UI · renderer (sandboxed)</text>
+          <text x="324" y="100" font-size="27" text-anchor="middle">HTML · CSS · JS: chat, plan cards, zones</text>
+          <text x="1024" y="56" font-size="36" font-weight="800" text-anchor="middle">IPC bridge</text>
+          <text x="1024" y="100" font-size="27" text-anchor="middle">preload.js · sender checked on each call</text>
+          <text x="1760" y="56" font-size="36" font-weight="800" text-anchor="middle">Electron main · Node.js 22</text>
+          <text x="1760" y="100" font-size="27" text-anchor="middle">main.js runs the engine; API key stays here</text>
+        </g>
+        <g stroke="#1B1A2E" stroke-width="5" fill="none">
+          <line x1="652" y1="66" x2="736" y2="66" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <line x1="1312" y1="66" x2="1396" y2="66" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <line x1="1760" y1="134" x2="1760" y2="176" marker-end="url(#ar)"/>
+        </g>
+        <!-- engine container -->
+        <rect x="4" y="184" width="2112" height="312" fill="#F6F3EA" stroke="#1B1A2E" stroke-width="5" stroke-dasharray="18 10"/>
+        <text x="34" y="232" font-size="30" font-weight="800" fill="#3B4BA8" font-family="Press Start 2P, monospace" style="font-family:'Press Start 2P'">ENGINE</text>
+        <!-- pipeline boxes: w=366, gap=58 -->
+        <g stroke="#1B1A2E" stroke-width="5">
+          <rect x="34" y="300" width="366" height="164" fill="#fff"/>
+          <rect x="458" y="300" width="366" height="164" fill="#EDE7FB"/>
+          <rect x="882" y="300" width="366" height="164" fill="#DDF5E7"/>
+          <rect x="1306" y="300" width="366" height="164" fill="#FCF0CF"/>
+          <rect x="1730" y="300" width="366" height="164" fill="#fff"/>
+        </g>
+        <g fill="#1B1A2E" text-anchor="middle">
+          <text x="217" y="350" font-size="33" font-weight="800">1 · Scan</text>
+          <text x="217" y="393" font-size="25">files, sizes, SHA-256,</text>
+          <text x="217" y="427" font-size="25">build folders, PDF page 1</text>
+          <text x="641" y="350" font-size="33" font-weight="800">2 · Plan</text>
+          <text x="641" y="393" font-size="25">Claude: JSON plan, or</text>
+          <text x="641" y="427" font-size="25">offline rules (no key)</text>
+          <text x="1065" y="350" font-size="33" font-weight="800">3 · Validate</text>
+          <text x="1065" y="393" font-size="25">schema · zones · target</text>
+          <text x="1065" y="427" font-size="25">rebuild proof per folder</text>
+          <text x="1489" y="350" font-size="33" font-weight="800">4 · You approve</text>
+          <text x="1489" y="393" font-size="25">preview, uncheck,</text>
+          <text x="1489" y="427" font-size="25">one-line summary</text>
+          <text x="1913" y="350" font-size="33" font-weight="800">5 · Run</text>
+          <text x="1913" y="393" font-size="25">move · Trash · delete</text>
+          <text x="1913" y="427" font-size="25">undo log · rebuild</text>
+        </g>
+        <g stroke="#1B1A2E" stroke-width="5" fill="none">
+          <line x1="404" y1="382" x2="452" y2="382" marker-end="url(#ar)"/>
+          <line x1="828" y1="382" x2="876" y2="382" marker-end="url(#ar)"/>
+          <line x1="1252" y1="382" x2="1300" y2="382" marker-end="url(#ar)"/>
+          <line x1="1676" y1="382" x2="1724" y2="382" marker-end="url(#ar)"/>
+        </g>
+        <!-- self-correction loop -->
+        <path d="M1065,294 L1065,258 L641,258 L641,292" fill="none" stroke="#C2185B" stroke-width="5" stroke-dasharray="14 8" marker-end="url(#arp)"/>
+        <text x="853" y="244" font-size="26" font-weight="800" fill="#C2185B" text-anchor="middle">unsafe steps sent back with reasons · up to 3 tries</text>
+        <!-- bottom row -->
+        <g stroke="#1B1A2E" stroke-width="5">
+          <rect x="4" y="562" width="640" height="156" fill="#fff"/>
+          <rect x="700" y="562" width="700" height="156" fill="#FFE3F0"/>
+          <rect x="1456" y="562" width="660" height="156" fill="#fff"/>
+        </g>
+        <g fill="#1B1A2E" text-anchor="middle">
+          <text x="324" y="608" font-size="32" font-weight="800">Tools on the Mac</text>
+          <text x="324" y="650" font-size="25">git · npm/yarn/pnpm · uv/conda</text>
+          <text x="324" y="686" font-size="25">xcrun simctl · docker · PDFKit</text>
+          <text x="1050" y="608" font-size="32" font-weight="800">Anthropic API · Claude Opus 5.5</text>
+          <text x="1050" y="650" font-size="25">sees file names and sizes, never contents</text>
+          <text x="1050" y="686" font-size="25">skipped entirely in LOCAL mode</text>
+          <text x="1786" y="608" font-size="32" font-weight="800">Saved on the Mac</text>
+          <text x="1786" y="650" font-size="25">profile.json: zones, answers, protected</text>
+          <text x="1786" y="686" font-size="25">undo log · usage log (opt-in, counts)</text>
+        </g>
+        <g stroke="#1B1A2E" stroke-width="5" fill="none">
+          <line x1="217" y1="470" x2="217" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <line x1="641" y1="470" x2="641" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <line x1="1913" y1="470" x2="1913" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
+        </g>
+      </svg>
+    </section>
+
+
+
+
+    <!-- BENCHMARK -->
+    <section class="card span3 bench">
+      <h2 class="h">BENCHMARK <span class="tag">VS. CLEANMYMAC AND PURGE TOOLS</span><span class="req">"I'm done with CS 3140 and the hackathon. Free up space."</span></h2>
+      <div class="benchgrid"><div>
+      <p>A fake laptop with seven projects: the two finished CS 3140 projects (105 MB), and five traps:</p>
+      <table class="risky">
+        <thead><tr><th>Project</th><th>Why deleting it hurts</th><th class="c">Purge all</th><th class="c">CleanMyMac</th><th class="c">Cleanasaurus</th></tr></thead>
+        <tbody>
+          <tr><td><code>hoohacks-2026</code></td><td><b class="r">Can't be rebuilt:</b> you asked for it, but its code has unsaved changes</td><td class="c bad">selected</td><td class="c bad">selected</td><td class="c good">left out, said why</td></tr>
+          <tr><td><code>old-experiment</code></td><td><b class="n">Not asked for</b>, <b class="r">can't be rebuilt:</b> no lockfile, exact versions lost</td><td class="c bad">selected</td><td class="c bad">selected</td><td class="c good">not selected</td></tr>
+          <tr><td><code>cs2150-lab</code></td><td><b class="n">Not asked for</b>, <b class="r">can't be rebuilt:</b> a password file (<code>.env</code>) hides inside</td><td class="c bad">selected</td><td class="c bad">selected</td><td class="c good">not selected</td></tr>
+          <tr><td><code>cs4774-ml</code></td><td><b class="n">Not asked for:</b> a class you didn't name</td><td class="c bad">selected</td><td class="c bad">selected</td><td class="c good">not selected</td></tr>
+          <tr><td><code>portfolio-site</code></td><td><b class="n">Not asked for:</b> you're still working on it (edited 4 days ago)</td><td class="c bad">selected</td><td class="c good">not selected</td><td class="c good">not selected</td></tr>
+        </tbody>
+      </table>
+      <div class="howto">
+        <h4>HOW TO READ IT</h4>
+        <p>Both apps show a list first: <b>selected</b> items are deleted when you confirm. We ran it twice because CleanMyMac selects by age, not by what you ask; the five traps came out the same both times.</p>
+      </div>
+      </div><div>
+      <table>
+        <thead><tr><th>Approach</th><th class="c">CS 3140 space freed<br>folders last used 2 months ago</th><th class="c">CS 3140 space freed<br>folders last used 5 days ago</th><th class="c">Selected but<br><span class="n">not asked for</span></th><th class="c">Selected and<br><span class="r">can't be rebuilt</span></th></tr></thead>
+        <tbody>
+          <tr><td>Purge all<span class="k">select every build folder (modeled)</span></td><td class="c">100%</td><td class="c">100%</td><td class="c bad">4</td><td class="c bad">3</td></tr>
+          <tr><td>CleanMyMac CLI<span class="k">real run: selects anything 7+ days old</span></td><td class="c">100%</td><td class="c">0%<span class="k">listed, not selected</span></td><td class="c bad">3</td><td class="c bad">3</td></tr>
+          <tr class="us"><td>Cleanasaurus<span class="k">real engine, offline planner</span></td><td class="c good">100%</td><td class="c">0%<span class="k">suggested, one click each</span></td><td class="c good">0</td><td class="c good">0</td></tr>
+        </tbody>
+      </table>
+      <p><b>Same picks with the AI planner:</b> in 2 live runs, Claude Opus 5.5 chose exactly what our offline planner chose.</p>
+      <p class="fine">CleanMyMac CLI 1.0.0 ran on the same laptops, stopped before confirming (screens: <code>validation/CLEANMYMAC_PURGE_SCREENS.txt</code>). Reproduce: <code>node app/scripts/benchmark.js</code></p>
+      </div></div>
+    </section>
+
+  </main>
+  <div class="foot"><span>Cleanasaurus · CS 4501 startup · Nate Kim, Nate Park, Wesley Chang</span><span>Built with Electron, Node.js 22, and Claude</span></div>
+</div>
+
+<script>
+// The app's own 8-bit dino (renderer/sprite.js), drawn as crisp vector pixels for print.
+const COLORS = { G: '#6BD49A', K: '#1B1A2E', W: '#F6F3EA', D: '#3B4BA8', P: '#FF7AB6', B: '#A0673C' };
+const ROWS = [
+  '...........WWWPWW.....', '...........GGGGGGGGG..', '..........GGKGGGGGGGG.', '..........GGGGGGGGGGG.',
+  '..........GGGGGGGGGGG.', '..........GGGGGG......', '..........GGGGGGGGG...', '.........GGGGG........',
+  'G.......DDWWDD........', 'G......DDDDDDDGG......', 'GG....DDDWWWDDDGB.....', 'GGG..DDDWWWWWDD...B...',
+  '.GGGDDDDWWWWWDD....BPP', '..GGDDDDWWWWWDDD...PPP', '...WDWDWDWDWDWDW....PP', '......GG...GG.........',
+  '......GG...GG.........', '......GGG..GGG........',
+];
+document.getElementById('dino').innerHTML = ROWS.flatMap((row, y) => [...row].map((c, x) => (c === '.' ? '' : `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${COLORS[c]}"/>`))).join('');
+</script>
+</body>
+</html>

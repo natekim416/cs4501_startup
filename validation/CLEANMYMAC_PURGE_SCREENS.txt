@@ -1,0 +1,46 @@
+CleanMyMac CLI 1.0.0 (10000.0.2607141452), `cleanmymac purge <folder>`, run 2026-11-30 on the benchmark's two fake laptops
+(built by app/scripts/benchmark.js from app/scripts/make-dev-demo.js). Terms accepted, analytics off, "Run without
+confirmation" off. These are the screens it showed. ■ = pre-ticked for removal, □ = listed but not ticked. No key was
+pressed: nothing was confirmed or deleted, and every folder was still on disk afterward.
+
+Truth for the request "I'm done with CS 3140 and the hackathon. Free up space.":
+  cs3140-hw1, cs3140-final  wanted, and safe to rebuild
+  hoohacks-2026             wanted, but has uncommitted changes, so ask first
+  portfolio-site            not wanted (changed 4 days ago)
+  old-experiment            not wanted, and no lockfile, so the exact versions are lost
+  cs2150-lab                not wanted, and a .env secret sits inside node_modules
+  cs4774-ml                 not wanted (a class the student didn't name)
+
+=== Class ended 60 days ago ===
+ Scan complete.
+ 304.1 MB of items found
+
+ Scan results
+ Select items you'd like to remove
+
+  ▸ ■ hoohacks-2026           83.9 MB | node_modules  →
+    ■ cs3140-final            62.9 MB | node_modules  →
+    ■ cs4774-ml               52.5 MB | .venv         →
+    ■ cs3140-hw1              41.9 MB | node_modules  →
+    □ portfolio-site          31.5 MB | node_modules  →
+    ■ old-experiment            21 MB | node_modules  →
+    ■ cs2150-lab              10.5 MB | node_modules  →
+
+ 6 items selected (272.7 MB)
+
+=== Class ended 5 days ago ===
+ Scan complete.
+ 304.1 MB of items found
+
+ Scan results
+ Select items you'd like to remove
+
+  ▸ ■ hoohacks-2026           83.9 MB | node_modules  →
+    □ cs3140-final            62.9 MB | node_modules  →
+    ■ cs4774-ml               52.5 MB | .venv         →
+    □ cs3140-hw1              41.9 MB | node_modules  →
+    □ portfolio-site          31.5 MB | node_modules  →
+    ■ old-experiment            21 MB | node_modules  →
+    ■ cs2150-lab              10.5 MB | node_modules  →
+
+ 4 items selected (167.8 MB)
