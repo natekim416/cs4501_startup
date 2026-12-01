@@ -12,7 +12,7 @@ No server or backend service is needed. Everything runs on your computer.
 cd app
 npm install
 npm run demo        # creates a messy fake folder at ~/CleanasaurusDemo/Downloads and opens the app on it
-npm start           # opens the app; pick any folder with SELECT FOLDER, or press ▶ DEMO for a guided tour
+npm start           # opens the app; press ▶ DEMO to choose a poster benchmark scenario
 npm test            # 129 tests: 101 pass, 28 todo for stories not built yet; one file per user story, plus MIN-1 … MIN-9, LLM-1 … LLM-7, REG-1 … REG-5
 npm run test:todos  # fails if a todo test passes (it couldn't be testing its story)
 npm run test:coverage  # same, with line and branch coverage (backend: 96.0% lines)
@@ -23,7 +23,7 @@ npm run poster-demo:recent # opens the five-day variant of the same benchmark
 npm run test:ui     # opens the real app and clicks through it: plan, approve, undo, NEVER zone, questions, usage log
 ```
 
-The poster demo opens a fresh practice laptop with the benchmark request prefilled and uses the offline planner. Press **Send** to see the plan. See the [one-minute pitch and demo walkthrough](../presentation/ELEVATOR_PITCH.md) for both scenarios and the recorded CleanMyMac comparison.
+Click **▶ DEMO** and choose **60 days** or **5 days** to open a fresh practice laptop with the benchmark request prefilled. Press **Send** to see the offline planner's results. The chooser also offers **Original tour**. See the [one-minute pitch and demo walkthrough](../presentation/ELEVATOR_PITCH.md) for both scenarios and the recorded CleanMyMac comparison.
 
 **Claude vs. demo mode.** With `ANTHROPIC_API_KEY=your-key` in a `.env` file at the repo root (or the variable set in your shell, or a key pasted in the app's side panel), plans come from Claude (`claude-opus-5-5`, structured JSON output). Without a key, the app runs in **DEMO MODE** with an offline rule-based planner, so it still works in class with no internet. The validator, malware checks, zones, and undo are the same in both modes.
 

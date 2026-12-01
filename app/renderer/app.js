@@ -634,6 +634,18 @@ $('#composer').addEventListener('submit', (e) => {
 
 document.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', () => sendRequest(chip.textContent)));
 
+$('#tour-btn').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    if (await api.chooseDemo() === 'tour') await window.startTour();
+  } catch (err) {
+    botSay(`I couldn't open the demo: ${err.message}`);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $('#pick').addEventListener('click', async () => {
   const folder = await api.pickFolder();
   if (folder) useFolder(folder);

@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, Notification } = require('electron'
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawn } = require('child_process');
 const { Engine } = require('./backend/engine');
 const { makeDemoFolder } = require('./scripts/make-demo-folder');
 
@@ -97,6 +98,28 @@ function registerIpc() {
     return res.canceled ? null : res.filePaths[0];
   });
   handle('scan', (_e, folder) => engine.openFolder(folder));
+  handle('choose-demo', async () => {
+    const { response } = await dialog.showMessageBox(win, {
+      title: 'Cleanasaurus Demo',
+      message: 'Choose a poster benchmark scenario',
+      detail: 'Both scenarios use the same practice laptop and cleanup request.',
+      buttons: ['60 days', '5 days', 'Original tour', 'Cancel'],
+      defaultId: 0,
+      cancelId: 3,
+    });
+    if (response === 2) return 'tour';
+    if (response !== 0 && response !== 1) return;
+
+    // Keep the practice engine separate from the currently open folder.
+    const days = response === 0 ? 60 : 5;
+    const args = app.isPackaged ? [] : [__dirname];
+    const child = spawn(process.execPath, [...args, `--poster-demo=${days}`], { detached: true, stdio: 'ignore' });
+    await new Promise((resolve, reject) => {
+      child.once('spawn', resolve);
+      child.once('error', reject);
+    });
+    child.unref();
+  });
   // The guided demo always runs on a fresh practice folder outside the user's real files.
   handle('prepare-tour', () => {
     const folder = makeDemoFolder(path.join(os.tmpdir(), 'cleanasaurus-tour', 'Downloads'));

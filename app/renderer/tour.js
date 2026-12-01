@@ -263,6 +263,5 @@
     }
   }
 
-  document.querySelector('#tour-btn').addEventListener('click', run);
   window.startTour = run;
 })();
