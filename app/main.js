@@ -21,6 +21,7 @@ const arg = (name) => {
 
 let win;
 let engine;
+let posterDemo;
 
 function createWindow() {
   win = new BrowserWindow({
@@ -86,7 +87,8 @@ function registerIpc() {
     disk: diskInfo(),
     profile: profileView(),
     usage: engine.usage.status(),
-    demoFolder: arg('demo-folder'),
+    demoFolder: posterDemo?.folder || arg('demo-folder'),
+    posterDemo: posterDemo && { days: posterDemo.days, request: posterDemo.request },
     screenshot: Boolean(arg('screenshot')),
     screenshotRequest: arg('screenshot-request'),
   }));
@@ -190,16 +192,31 @@ function startStorageWatch() {
 app.whenReady().then(() => {
   // Removed duplicates go to the macOS Trash (US-13); tests pass --trash-dir to keep the real Trash clean.
   // --home points the Xcode check (US-08) and the package caches at a fake home folder; the UI test uses it.
-  engine = new Engine({ dataDir: arg('data-dir') || app.getPath('userData'), trashDir: arg('trash-dir') || path.join(os.homedir(), '.Trash'), home: arg('home') || os.homedir() });
+  const posterDays = arg('poster-demo');
+  if (posterDays !== null) {
+    if (!['60', '5'].includes(posterDays)) throw new Error('The poster demo supports 60 or 5 days.');
+    const { makeDevDemo, BENCHMARK_REQUEST } = require('./scripts/make-dev-demo');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cleanasaurus-poster-'));
+    app.once('will-quit', () => fs.rmSync(root, { recursive: true, force: true }));
+    const home = path.join(root, 'home');
+    fs.mkdirSync(home);
+    const days = Number(posterDays);
+    const folder = makeDevDemo(path.join(root, 'code'), { classEndedDaysAgo: days });
+    posterDemo = { folder, days, request: BENCHMARK_REQUEST };
+    engine = new Engine({ dataDir: path.join(root, 'data'), home, apiKey: '' });
+  } else {
+    engine = new Engine({ dataDir: arg('data-dir') || app.getPath('userData'), trashDir: arg('trash-dir') || path.join(os.homedir(), '.Trash'), home: arg('home') || os.homedir() });
+  }
   // The generated demo folder is safe to change freely.
-  if (arg('demo-folder')) {
-    engine.profile.setZone(arg('demo-folder'), 'free');
-    engine.practiceFolders.add(arg('demo-folder'));
+  const demoFolder = posterDemo?.folder || arg('demo-folder');
+  if (demoFolder) {
+    engine.profile.setZone(demoFolder, 'free');
+    engine.practiceFolders.add(demoFolder);
   }
   registerIpc();
   createWindow();
   engine.usage.onChange = () => win.webContents.send('usage', engine.usage.status());
-  if (!arg('ui-test') && !arg('tour-test') && !arg('screenshot')) startStorageWatch();
+  if (!posterDemo && !arg('ui-test') && !arg('tour-test') && !arg('screenshot')) startStorageWatch();
   if (arg('ui-test')) require('./test/ui-smoke')(win, arg('ui-test'));
   if (arg('tour-test')) require('./test/tour-check')(win, arg('tour-test'));
 });

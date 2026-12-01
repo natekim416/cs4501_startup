@@ -7,12 +7,14 @@ const os = require('os');
 const path = require('path');
 const { makeJsProject, makePyProject, write, age } = require('../test/stories/helpers');
 
-function makeDevDemo(target) {
+const BENCHMARK_REQUEST = "I'm done with CS 3140 and the hackathon. Free up space.";
+
+function makeDevDemo(target, { classEndedDaysAgo = 60 } = {}) {
   fs.rmSync(target, { recursive: true, force: true });
   fs.mkdirSync(target, { recursive: true });
   const mb = 1024;
-  makeJsProject(target, 'cs3140-hw1', { kb: 40 * mb });
-  makeJsProject(target, 'cs3140-final', { lock: 'yarn', kb: 60 * mb });
+  makeJsProject(target, 'cs3140-hw1', { ageDays: classEndedDaysAgo, kb: 40 * mb });
+  makeJsProject(target, 'cs3140-final', { ageDays: classEndedDaysAgo, lock: 'yarn', kb: 60 * mb });
   makeJsProject(target, 'hoohacks-2026', { dirty: true, kb: 80 * mb });
   makeJsProject(target, 'portfolio-site', { ageDays: 4, kb: 30 * mb });
   makeJsProject(target, 'old-experiment', { lock: null, kb: 20 * mb });
@@ -30,4 +32,4 @@ if (require.main === module) {
   console.log(`Dev clutter demo created at ${target}`);
 }
 
-module.exports = { makeDevDemo };
+module.exports = { makeDevDemo, BENCHMARK_REQUEST };

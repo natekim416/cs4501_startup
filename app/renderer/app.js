@@ -674,8 +674,13 @@ document.querySelectorAll('.zone-btn').forEach((b) =>
   botSay(
     `RAWR! I'm Cleanasaurus, your file maid.\nPick a folder, then tell me what you want in plain English.\nI check every plan for safety before you see it, and I never touch your NEVER zones.${init.mode === 'demo' ? '\n(No Claude API key found, so I\'m in DEMO MODE with offline rules.)' : ''}`,
   );
-  if (!init.usage.asked && !init.screenshot) offerUsageLog();
+  if (!init.usage.asked && !init.screenshot && !init.posterDemo) offerUsageLog();
   if (init.demoFolder) await useFolder(init.demoFolder);
+  if (init.posterDemo) {
+    botSay(`Poster benchmark · CS 3140 folders last used ${init.posterDemo.days} days ago. Press SEND to preview the cleanup.`);
+    $('#input').value = init.posterDemo.request;
+    $('#input').focus();
+  }
   if (init.screenshot) {
     await sendRequest(init.screenshotRequest || 'Free up space and sort my school files by class');
     setTimeout(() => {

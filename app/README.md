@@ -18,8 +18,12 @@ npm run test:todos  # fails if a todo test passes (it couldn't be testing its st
 npm run test:coverage  # same, with line and branch coverage (backend: 96.0% lines)
 npm run test:live   # 5 tests against the real Claude API; needs ANTHROPIC_API_KEY in the repo root .env, skipped otherwise
 npm run dev-demo    # creates fake dev projects at ~/CleanasaurusDemo/code (old, active, dirty, no lockfile, .env, a VM) and opens the app
+npm run poster-demo # opens the poster benchmark laptop with 60-day-old CS 3140 folders
+npm run poster-demo:recent # opens the five-day variant of the same benchmark
 npm run test:ui     # opens the real app and clicks through it: plan, approve, undo, NEVER zone, questions, usage log
 ```
+
+The poster demo opens a fresh practice laptop with the benchmark request prefilled and uses the offline planner. Press **Send** to see the plan. See the [one-minute pitch and demo walkthrough](../presentation/ELEVATOR_PITCH.md) for both scenarios and the recorded CleanMyMac comparison.
 
 **Claude vs. demo mode.** With `ANTHROPIC_API_KEY=your-key` in a `.env` file at the repo root (or the variable set in your shell, or a key pasted in the app's side panel), plans come from Claude (`claude-opus-5-5`, structured JSON output). Without a key, the app runs in **DEMO MODE** with an offline rule-based planner, so it still works in class with no internet. The validator, malware checks, zones, and undo are the same in both modes.
 
