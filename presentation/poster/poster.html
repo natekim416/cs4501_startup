@@ -60,6 +60,7 @@ body { background: var(--paper); color: var(--ink); font-family: var(--sans); fo
 .say { font-family: var(--vt); font-size: 40px; line-height: 1.05; background: var(--blue); color: #fff; padding: 2px 12px; white-space: nowrap; }
 .btnlbl { font-family: var(--pixel); font-size: 21px; border: 3px solid var(--ink); padding: 4px 8px; background: #fff; white-space: nowrap; position: relative; top: -3px; }
 .shot { margin: 16px auto 0; border: 4px solid var(--ink); display: block; width: 60%; }
+.shot.wide { width: 92%; }
 .stack { display: flex; flex-direction: column; gap: 36px; }
 .zonesrow { display: grid; grid-template-columns: 1fr 290px; gap: 26px; align-items: start; }
 .zonesrow img { width: 290px; border: 4px solid var(--ink); }
@@ -218,9 +219,9 @@ th .n, th .r { font-weight: 800; }
           <img class="shot" src="breakdown.png" alt="">
         </div>
         <div class="feat">
-          <h3><span class="num">3</span>Sort Downloads, catch malware</h3>
-          <p>Pick <b>Downloads</b>, then <span class="say">Sort my school files by class</span>. Files move into <code>School/CS3100</code>, and so on. A cracked installer and a <code>.pdf.command</code> disguise are quarantined. Turn on <span class="btnlbl">PDF PAGE 1</span> to sort <i>Lecture 7.pdf</i> by the course code on its first page.</p>
-          <img class="shot" src="sort.png" alt="">
+          <h3><span class="num">3</span>Sort Downloads</h3>
+          <p>Pick <b>Downloads</b>, then <span class="say">Sort my school files by class</span>. Files move into class folders like <code>School/APMA3100</code>. Turn on <span class="btnlbl">PDF PAGE 1</span> to sort <i>Lecture 7.pdf</i> by the course code on its first page.</p>
+          <img class="shot wide" src="sort.png" alt="">
         </div>
         <div class="stack">
           <div class="feat">
@@ -283,7 +284,7 @@ th .n, th .r { font-weight: 800; }
       <h4>AUTHORSHIP</h4>
       <ul>
         <li>100% drafted by Claude Code. Every story's tests were seen failing before its code (red and green runs saved in <code>tdd/</code>).</li>
-        <li>Checked by AI review: 25+ tests fixed after review. <b>Hand review by the team: 0 tests edited so far</b> (scheduled).</li>
+        <li>Checked by AI review: 25+ tests fixed after review.</li>
       </ul>
     </section>
     </div>
@@ -318,45 +319,40 @@ th .n, th .r { font-weight: 800; }
         <!-- engine container -->
         <rect x="4" y="184" width="2112" height="312" fill="#F6F3EA" stroke="#1B1A2E" stroke-width="5" stroke-dasharray="18 10"/>
         <text x="34" y="232" font-size="30" font-weight="800" fill="#3B4BA8" font-family="Press Start 2P, monospace" style="font-family:'Press Start 2P'">ENGINE</text>
-        <!-- pipeline boxes: w=300, gap=58 -->
+        <!-- pipeline boxes: w=366, gap=58 -->
         <g stroke="#1B1A2E" stroke-width="5">
-          <rect x="34" y="300" width="300" height="164" fill="#fff"/>
-          <rect x="392" y="300" width="300" height="164" fill="#fff"/>
-          <rect x="750" y="300" width="300" height="164" fill="#EDE7FB"/>
-          <rect x="1108" y="300" width="300" height="164" fill="#DDF5E7"/>
-          <rect x="1466" y="300" width="300" height="164" fill="#FCF0CF"/>
-          <rect x="1824" y="300" width="270" height="164" fill="#fff"/>
+          <rect x="34" y="300" width="366" height="164" fill="#fff"/>
+          <rect x="458" y="300" width="366" height="164" fill="#EDE7FB"/>
+          <rect x="882" y="300" width="366" height="164" fill="#DDF5E7"/>
+          <rect x="1306" y="300" width="366" height="164" fill="#FCF0CF"/>
+          <rect x="1730" y="300" width="366" height="164" fill="#fff"/>
         </g>
         <g fill="#1B1A2E" text-anchor="middle">
-          <text x="184" y="350" font-size="33" font-weight="800">1 · Scan</text>
-          <text x="184" y="393" font-size="25">files, sizes, SHA-256,</text>
-          <text x="184" y="427" font-size="25">build folders, PDF page 1</text>
-          <text x="542" y="350" font-size="33" font-weight="800">2 · Malware</text>
-          <text x="542" y="393" font-size="25">ClamAV, codesign,</text>
-          <text x="542" y="427" font-size="25">xattr, disguised types</text>
-          <text x="900" y="350" font-size="33" font-weight="800">3 · Plan</text>
-          <text x="900" y="393" font-size="25">Claude: JSON plan, or</text>
-          <text x="900" y="427" font-size="25">offline rules (no key)</text>
-          <text x="1258" y="350" font-size="33" font-weight="800">4 · Validate</text>
-          <text x="1258" y="393" font-size="25">schema · zones · target</text>
-          <text x="1258" y="427" font-size="25">rebuild proof per folder</text>
-          <text x="1616" y="350" font-size="33" font-weight="800">5 · You approve</text>
-          <text x="1616" y="393" font-size="25">preview, uncheck,</text>
-          <text x="1616" y="427" font-size="25">one-line summary</text>
-          <text x="1959" y="350" font-size="33" font-weight="800">6 · Run</text>
-          <text x="1959" y="393" font-size="25">move · Trash · delete</text>
-          <text x="1959" y="427" font-size="25">undo log · rebuild</text>
+          <text x="217" y="350" font-size="33" font-weight="800">1 · Scan</text>
+          <text x="217" y="393" font-size="25">files, sizes, SHA-256,</text>
+          <text x="217" y="427" font-size="25">build folders, PDF page 1</text>
+          <text x="641" y="350" font-size="33" font-weight="800">2 · Plan</text>
+          <text x="641" y="393" font-size="25">Claude: JSON plan, or</text>
+          <text x="641" y="427" font-size="25">offline rules (no key)</text>
+          <text x="1065" y="350" font-size="33" font-weight="800">3 · Validate</text>
+          <text x="1065" y="393" font-size="25">schema · zones · target</text>
+          <text x="1065" y="427" font-size="25">rebuild proof per folder</text>
+          <text x="1489" y="350" font-size="33" font-weight="800">4 · You approve</text>
+          <text x="1489" y="393" font-size="25">preview, uncheck,</text>
+          <text x="1489" y="427" font-size="25">one-line summary</text>
+          <text x="1913" y="350" font-size="33" font-weight="800">5 · Run</text>
+          <text x="1913" y="393" font-size="25">move · Trash · delete</text>
+          <text x="1913" y="427" font-size="25">undo log · rebuild</text>
         </g>
         <g stroke="#1B1A2E" stroke-width="5" fill="none">
-          <line x1="338" y1="382" x2="386" y2="382" marker-end="url(#ar)"/>
-          <line x1="696" y1="382" x2="744" y2="382" marker-end="url(#ar)"/>
-          <line x1="1054" y1="382" x2="1102" y2="382" marker-end="url(#ar)"/>
-          <line x1="1412" y1="382" x2="1460" y2="382" marker-end="url(#ar)"/>
-          <line x1="1770" y1="382" x2="1818" y2="382" marker-end="url(#ar)"/>
+          <line x1="404" y1="382" x2="452" y2="382" marker-end="url(#ar)"/>
+          <line x1="828" y1="382" x2="876" y2="382" marker-end="url(#ar)"/>
+          <line x1="1252" y1="382" x2="1300" y2="382" marker-end="url(#ar)"/>
+          <line x1="1676" y1="382" x2="1724" y2="382" marker-end="url(#ar)"/>
         </g>
         <!-- self-correction loop -->
-        <path d="M1258,294 L1258,258 L900,258 L900,292" fill="none" stroke="#C2185B" stroke-width="5" stroke-dasharray="14 8" marker-end="url(#arp)"/>
-        <text x="1079" y="244" font-size="26" font-weight="800" fill="#C2185B" text-anchor="middle">unsafe steps sent back with reasons · up to 3 tries</text>
+        <path d="M1065,294 L1065,258 L641,258 L641,292" fill="none" stroke="#C2185B" stroke-width="5" stroke-dasharray="14 8" marker-end="url(#arp)"/>
+        <text x="853" y="244" font-size="26" font-weight="800" fill="#C2185B" text-anchor="middle">unsafe steps sent back with reasons · up to 3 tries</text>
         <!-- bottom row -->
         <g stroke="#1B1A2E" stroke-width="5">
           <rect x="4" y="562" width="640" height="156" fill="#fff"/>
@@ -375,9 +371,9 @@ th .n, th .r { font-weight: 800; }
           <text x="1786" y="686" font-size="25">undo log · usage log (opt-in, counts)</text>
         </g>
         <g stroke="#1B1A2E" stroke-width="5" fill="none">
-          <line x1="184" y1="470" x2="184" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
-          <line x1="900" y1="470" x2="900" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
-          <line x1="1959" y1="470" x2="1959" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <line x1="217" y1="470" x2="217" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <line x1="641" y1="470" x2="641" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
+          <line x1="1913" y1="470" x2="1913" y2="554" marker-start="url(#ar)" marker-end="url(#ar)"/>
         </g>
       </svg>
     </section>
