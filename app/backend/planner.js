@@ -64,6 +64,7 @@ Actions (all paths absolute; use "" for fields an op does not use):
 
 Rules:
 - Every action needs a short, plain-English "reason".
+- Write "summary" as short bullet points, never a paragraph. First line: "Frees about <size>:". Then one "- " bullet per kind of thing removed, at most 10 words each, size first (e.g. "- 775 MB: npm cache (re-downloads when needed)"). If anything is left alone or worth checking, add a line "Left alone:" or "Check yourself:" followed by the same kind of short bullets. Put each bullet on its own line. No full sentences of explanation; the plan card shows the details.
 - Only put new folders and moved files inside the allowed destination roots.
 - Never act on files in "never" zones. Files in "ask" zones are allowed but the user will be asked.
 - ~/Library is a never zone. The only exceptions are the exact paths in xcode_items; never anything else there, and never Xcode Archives.
