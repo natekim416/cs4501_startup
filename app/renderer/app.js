@@ -265,7 +265,7 @@ async function useFolder(folder) {
   if (info.duplicateGroups) text += `\nFound ${info.duplicateGroups} ${info.duplicateGroups === 1 ? 'set' : 'sets'} of duplicates wasting ${formatBytes(info.duplicateBytes)}.`;
   if (info.findings.length) text += `\n${info.findings.length} file(s) look suspicious: ${info.findings.map((f) => f.name).join(', ')}.`;
   if (info.zone === 'never') text += `\nHeads up: this folder is in a NEVER zone (${info.zoneReason}), so I won't touch it.`;
-  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (PDF PAGE 1 is on here).`;
+  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (FIND CLASS IN PDFS is on here).`;
   text += '\nWhat should I do?';
   botSay(text);
   // US-17: once per semester, offer a sweep of class projects. Accepting it is an ordinary request.
@@ -574,13 +574,19 @@ $('#local-btn').addEventListener('click', async () => {
   if (res.notice) botSay(res.notice);
 });
 
-// US-23: PDF PAGE 1 lets the app read page 1 of PDFs in the selected folder to find course codes. Off until turned on.
+// US-23: FIND CLASS IN PDFS lets the app read page 1 of PDFs in the selected folder to find course codes. Off until turned on.
 function renderFirstPage() {
   const b = $('#firstpage-btn');
   b.hidden = !state.folder;
   const on = Boolean(state.folder) && state.firstPageFolders.includes(state.folder);
   b.classList.toggle('on', on);
-  b.textContent = on ? 'PDF PAGE 1: ON' : 'PDF PAGE 1: OFF';
+  b.textContent = on ? 'FIND CLASS IN PDFS: ON' : 'FIND CLASS IN PDFS: OFF';
+  // Says what the switch does, so "sort by class" isn't a mystery.
+  const hint = $('#firstpage-hint');
+  hint.hidden = !state.folder;
+  hint.textContent = on
+    ? "On: for PDFs whose names don't say the class, I read page 1 (on this Mac) to find a code like CS 2150."
+    : 'Off: I sort PDFs by class using only their file names. Turn on to also read page 1 of each PDF.';
 }
 
 $('#firstpage-btn').addEventListener('click', async () => {
