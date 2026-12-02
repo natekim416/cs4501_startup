@@ -202,6 +202,8 @@ button { font: inherit; cursor: pointer; }
 .zone-add { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .zone-btn { font-family: var(--pixel); font-size: 8px; padding: 6px; border: 2px solid var(--paper); color: var(--ink); }
 .memory li { display: flex; justify-content: space-between; gap: 8px; }
+/* Long remembered answers show one line; hover shows the whole thing. */
+.memory li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .memory li.kept span { color: var(--mint); }
 .memory button { background: none; border: none; color: var(--pink); font-family: var(--pixel); font-size: 10px; }
 .log li.pass { color: var(--mint); }

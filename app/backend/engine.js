@@ -316,7 +316,7 @@ class Engine {
     }
 
     const questions = Array.isArray(plan.questions)
-      ? plan.questions.filter((q) => q && typeof q.text === 'string' && Array.isArray(q.options)).map((q) => ({ text: q.text, options: q.options.filter((o) => typeof o === 'string') }))
+      ? plan.questions.filter((q) => q && typeof q.text === 'string' && Array.isArray(q.options)).map((q) => ({ text: q.text, options: q.options.filter((o) => typeof o === 'string'), ...(typeof q.memo === 'string' ? { memo: q.memo } : {}) }))
       : [];
     if (!check.ok) {
       // Still failing after the retries: keep only the actions that pass on their own, and ask.
@@ -509,7 +509,13 @@ class Engine {
       const request = this.lastPlan ? this.lastPlan.request : '';
       return this.plan(`${request} (User picked ${choice})`, onAttempt);
     }
-    this.profile.remember(`${question.replace(/\?$/, '')}: ${choice}`);
+    // DINO MEMORY shows the AI's short topic label, not the whole question, and a new answer on the same
+    // topic replaces the old one. Offline questions have no memo, so they keep their (short) question text,
+    // which the offline planner matches on.
+    const asked = this.lastPlan && (this.lastPlan.plan.questions || []).find((q) => q.text === question);
+    const memo = asked && typeof asked.memo === 'string' && asked.memo.trim() ? asked.memo.trim().slice(0, 40) : '';
+    if (memo) for (const old of this.profile.data.preferences.filter((p) => p.startsWith(`${memo}: `))) this.profile.forget(old);
+    this.profile.remember(`${memo || question.replace(/\?$/, '')}: ${choice}`);
     const request = this.lastPlan ? this.lastPlan.request : '';
     return this.plan(`${request} (User answered "${question}" with "${choice}")`, onAttempt);
   }

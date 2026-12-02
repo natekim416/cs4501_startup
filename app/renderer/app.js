@@ -89,7 +89,7 @@ function renderProfile(profile) {
     el('li', { class: 'kept' }, el('span', {}, `Always keep: ${p}`), el('button', { title: 'Stop protecting', onclick: async () => renderProfile(await api.unprotect(p)) }, 'X')),
   );
   const learned = profile.preferences.map((p) =>
-    el('li', {}, el('span', {}, p), el('button', { title: 'Forget', onclick: async () => renderProfile(await api.forget(p)) }, 'X')),
+    el('li', {}, el('span', { title: p }, p), el('button', { title: 'Forget', onclick: async () => renderProfile(await api.forget(p)) }, 'X')),
   );
   $('#memory').replaceChildren(...(kept.length || learned.length ? [...kept, ...learned] : [el('li', { class: 'muted' }, 'Nothing learned yet.')]));
 }

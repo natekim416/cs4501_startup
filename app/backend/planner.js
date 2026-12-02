@@ -36,9 +36,10 @@ const PLAN_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['text', 'options'],
+        required: ['text', 'options', 'memo'],
         properties: {
           text: { type: 'string' },
+          memo: { type: 'string' },
           options: { type: 'array', items: { type: 'string' } },
         },
       },
@@ -73,7 +74,7 @@ Rules:
 - Don't propose deleting anything in a project with uncommitted: true or last_changed_days under 30 unless the user named that project; the validator will reject it anyway.
 - If the user says which classes or projects they're done with, delete only artifacts from those projects (use the "projects" list; course codes like "CS 3140" match folder names like cs3140-hw1). Put the project name at the start of each reason. If you can't tell which projects they mean, ask with the candidate projects as options instead of guessing.
 - A file with first_page_course is a PDF whose first page the app read on this Mac because the user opted in: it's the course code printed there, and "none" means page 1 had no course code. When sorting school files, treat it like a course code in the file name (move the file to School/CS2150 for "CS 2150") and start the reason with "course code on page 1: CS 2150". Put a "none" file in School/Unsorted, or ask.
-- If something is ambiguous or unusual (files that look like versions of each other, a request that could mean two things), do not guess: add a question with 2-4 short options and leave those files alone.
+- If something is ambiguous or unusual (files that look like versions of each other, a request that could mean two things), do not guess: add a question with 2-4 short options and leave those files alone. Give each question a "memo": a 2-5 word topic label for DINO MEMORY, e.g. "Trash cleanup" or "Resume versions"; reuse the same memo when asking about the same topic again.
 - If you receive validator errors, fix exactly those problems and return the full corrected plan.`;
 
 // Course code, age, and uncommitted work for a project, so Claude can match "done with CS 3140"
