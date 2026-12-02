@@ -99,19 +99,20 @@ function registerIpc() {
   });
   handle('scan', (_e, folder) => engine.openFolder(folder));
   handle('choose-demo', async () => {
+    // The guided tour comes first; the poster's two benchmark scenarios open in their own window.
     const { response } = await dialog.showMessageBox(win, {
-      title: 'Cleanasaurus Demo',
-      message: 'Choose a poster benchmark scenario',
-      detail: 'Both scenarios use the same practice laptop and cleanup request.',
-      buttons: ['60 days', '5 days', 'Original tour', 'Cancel'],
+      title: 'Cleanasaurus tour',
+      message: 'What would you like to see?',
+      detail: "The guided tour walks through every feature on a practice folder. The benchmark scenarios open the poster's test laptop in a new window.",
+      buttons: ['Guided tour', 'Benchmark: class ended 60 days ago', 'Benchmark: class ended 5 days ago', 'Cancel'],
       defaultId: 0,
       cancelId: 3,
     });
-    if (response === 2) return 'tour';
-    if (response !== 0 && response !== 1) return;
+    if (response === 0) return 'tour';
+    if (response !== 1 && response !== 2) return;
 
     // Keep the practice engine separate from the currently open folder.
-    const days = response === 0 ? 60 : 5;
+    const days = response === 1 ? 60 : 5;
     const args = app.isPackaged ? [] : [__dirname];
     const child = spawn(process.execPath, [...args, `--poster-demo=${days}`], { detached: true, stdio: 'ignore' });
     await new Promise((resolve, reject) => {

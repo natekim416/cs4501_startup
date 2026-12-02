@@ -78,7 +78,7 @@ function readFirstPages(paths, { run = pdfKit } = {}) {
 
 // Said once, the first time a student turns it on.
 function firstPageNotice() {
-  return "Okay: for PDFs here whose names don't say the class, I'll read only page 1, on this Mac, to find a course code like CS 2150. I keep just the code. The page's text is never saved or sent, not even to Claude. Turn it off any time with FIND CLASS IN PDFS.";
+  return "Okay: for PDFs here whose names don't say the class, I'll read only page 1, on this Mac, to find a course code like CS 2150. I keep just the code. The page's text is never saved or sent, not even to Claude. Untick ALSO READ PAGE 1 OF PDFS any time to stop.";
 }
 
 module.exports = { courseFor, courseInName, readFirstPages, firstPageNotice };

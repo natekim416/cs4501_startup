@@ -139,7 +139,7 @@ button { font: inherit; cursor: pointer; }
 .btn-primary { background: var(--mint); }
 .btn-pink { background: var(--pink); }
 .btn:disabled { opacity: 0.5; cursor: default; }
-/* US-23: FIND CLASS IN PDFS sits under CHOOSE FOLDER TO CLEAN and turns mint when on. */
+/* US-23: ALSO READ PAGE 1 OF PDFS sits under CHOOSE FOLDER TO CLEAN and turns mint when on. */
 #firstpage-btn { margin-top: 8px; }
 #firstpage-btn.on { background: var(--mint); }
 .card .btn { box-shadow: 4px 4px 0 var(--ink); }
