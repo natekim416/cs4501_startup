@@ -83,7 +83,7 @@ function renderProfile(profile) {
       .map(zoneItem),
   );
   const target = profile.targetPlan.destRoots[0];
-  $('#target').textContent = target ? short(target) : 'Inside the selected folder';
+  $('#target').textContent = target ? short(target) : 'Same as folder 1';
   // US-04: protected projects come first; X stops protecting one, so it can appear in plans again.
   const kept = (profile.protected || []).map((p) =>
     el('li', { class: 'kept' }, el('span', {}, `Always keep: ${p}`), el('button', { title: 'Stop protecting', onclick: async () => renderProfile(await api.unprotect(p)) }, 'X')),
@@ -291,7 +291,7 @@ const isBusy = () => document.body.classList.contains('busy');
 async function sendRequest(text) {
   if (isBusy()) return;
   if (!state.folder) {
-    botSay('Pick a folder first with SELECT FOLDER on the right.');
+    botSay('Pick a folder first: CHOOSE FOLDER TO CLEAN on the right.');
     return;
   }
   userSay(text);
