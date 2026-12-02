@@ -48,8 +48,11 @@
           <p class="hint">I scan this folder and only plan changes inside it.</p>
           <p id="folder-path" class="path">No folder chosen yet</p>
           <button id="pick" class="btn">CHOOSE FOLDER TO CLEAN</button>
-          <button id="firstpage-btn" class="btn" hidden title="Let me read page 1 of PDFs in this folder, on this Mac, to find course codes">[ ] ALSO READ PAGE 1 OF PDFS</button>
-          <p id="firstpage-hint" class="hint small" hidden></p>
+          <div id="firstpage-mode" class="pdf-mode" hidden>
+            <span class="pdf-mode-label">SORT PDFS BY</span>
+            <button class="pdf-chip" data-on="false" title="When sorting by class, use PDF file names only">NAME</button>
+            <button class="pdf-chip" data-on="true" title="If a PDF's name doesn't say the class, also read its first page on this Mac to find a code like CS 2150. Nothing is sent.">NAME + PAGE 1</button>
+          </div>
           <p id="folder-stats" class="muted"></p>
         </div>
         <div class="pair-arrow" aria-hidden="true">▼ files I sort can only go to ▼</div>

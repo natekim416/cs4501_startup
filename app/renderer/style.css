@@ -139,9 +139,11 @@ button { font: inherit; cursor: pointer; }
 .btn-primary { background: var(--mint); }
 .btn-pink { background: var(--pink); }
 .btn:disabled { opacity: 0.5; cursor: default; }
-/* US-23: ALSO READ PAGE 1 OF PDFS sits under CHOOSE FOLDER TO CLEAN and turns mint when on. */
-#firstpage-btn { margin-top: 8px; }
-#firstpage-btn.on { background: var(--mint); }
+/* US-23: a small mode switch, like the zone chips; the chosen mode is filled in. */
+.pdf-mode { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; flex-wrap: wrap; }
+.pdf-mode-label { font-family: var(--pixel); font-size: 8px; color: var(--muted); margin-right: 2px; }
+.pdf-chip { font-family: var(--pixel); font-size: 8px; padding: 5px 7px; border: 2px solid var(--muted); background: transparent; color: var(--muted); cursor: pointer; }
+.pdf-chip.on { background: var(--mint); border-color: var(--mint); color: var(--ink); }
 .card .btn { box-shadow: 4px 4px 0 var(--ink); }
 
 /* ---------- Composer ---------- */
@@ -174,7 +176,6 @@ button { font: inherit; cursor: pointer; }
 .pair h2 { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .pair .step { display: inline-grid; place-items: center; width: 22px; height: 22px; background: var(--mint); color: var(--ink); font-size: 11px; }
 .pair .hint { color: var(--paper); font-size: 19px; margin: 0 0 8px; line-height: 1.1; }
-.pair .hint.small { font-size: 17px; color: var(--muted); margin: -4px 0 8px; }
 .pair-arrow { margin: 10px -12px; padding: 6px 12px; border-top: 2px dashed var(--ink-3); border-bottom: 2px dashed var(--ink-3);
   color: var(--gold); font-family: var(--pixel); font-size: 9px; text-align: center; line-height: 1.6; }
 .zones, .memory, .log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 18px; }

@@ -265,7 +265,7 @@ async function useFolder(folder) {
   if (info.duplicateGroups) text += `\nFound ${info.duplicateGroups} ${info.duplicateGroups === 1 ? 'set' : 'sets'} of duplicates wasting ${formatBytes(info.duplicateBytes)}.`;
   if (info.findings.length) text += `\n${info.findings.length} file(s) look suspicious: ${info.findings.map((f) => f.name).join(', ')}.`;
   if (info.zone === 'never') text += `\nHeads up: this folder is in a NEVER zone (${info.zoneReason}), so I won't touch it.`;
-  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (ALSO READ PAGE 1 OF PDFS is ticked here).`;
+  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (PDFs here are sorted by NAME + PAGE 1).`;
   text += '\nWhat should I do?';
   botSay(text);
   // US-17: once per semester, offer a sweep of class projects. Accepting it is an ordinary request.
@@ -574,24 +574,19 @@ $('#local-btn').addEventListener('click', async () => {
   if (res.notice) botSay(res.notice);
 });
 
-// US-23: ALSO READ PAGE 1 OF PDFS lets the app read page 1 of PDFs in the selected folder to find course codes. Off until turned on.
+// US-23: a small mode switch, SORT PDFS BY NAME or NAME + PAGE 1, per folder. NAME until the student picks page 1.
 function renderFirstPage() {
-  const b = $('#firstpage-btn');
-  b.hidden = !state.folder;
+  const box = $('#firstpage-mode');
+  box.hidden = !state.folder;
   const on = Boolean(state.folder) && state.firstPageFolders.includes(state.folder);
-  b.classList.toggle('on', on);
-  b.textContent = on ? '[X] ALSO READ PAGE 1 OF PDFS' : '[ ] ALSO READ PAGE 1 OF PDFS';
-  // A checkbox with a sentence: what sorting by class uses now, and what ticking it adds.
-  const hint = $('#firstpage-hint');
-  hint.hidden = !state.folder;
-  hint.textContent = on
-    ? "On: when sorting by class, if a PDF's name doesn't say the class, I read its first page on this Mac to find a code like CS 2150. Nothing is sent."
-    : 'When sorting by class, I use PDF file names only. Tick this to also read the first page of each PDF.';
+  box.querySelectorAll('.pdf-chip').forEach((c) => c.classList.toggle('on', (c.dataset.on === 'true') === on));
 }
 
-$('#firstpage-btn').addEventListener('click', async () => {
-  if (!state.folder || isBusy()) return;
-  const on = !state.firstPageFolders.includes(state.folder);
+$('#firstpage-mode').addEventListener('click', async (e) => {
+  const chip = e.target.closest('.pdf-chip');
+  if (!chip || !state.folder || isBusy()) return;
+  const on = chip.dataset.on === 'true';
+  if (on === state.firstPageFolders.includes(state.folder)) return;
   document.body.classList.add('busy');
   const res = await api.setFirstPage(state.folder, on);
   document.body.classList.remove('busy');

@@ -382,16 +382,18 @@ const STEPS = [
     b.click();
     await __t.waitFor(() => document.querySelector('#mode').textContent !== 'LOCAL', 'badge back');
     return 'ok';`],
-  ['US-23 ALSO READ PAGE 1 OF PDFS is unticked until the student turns it on for this folder, says once what it reads, and saves both ways', `
-    const b = await __t.waitFor(() => document.querySelector('#firstpage-btn:not([hidden])'), 'ALSO READ PAGE 1 OF PDFS checkbox');
-    if (b.textContent !== '[ ] ALSO READ PAGE 1 OF PDFS') throw new Error('starts as ' + b.textContent);
+  ['US-23 SORT PDFS BY is NAME until the student picks NAME + PAGE 1 for this folder, says once what it reads, and saves both ways', `
+    const box = await __t.waitFor(() => document.querySelector('#firstpage-mode:not([hidden])'), 'SORT PDFS BY switch');
+    const chip = (on) => box.querySelector('.pdf-chip[data-on="' + on + '"]');
+    const mode = () => box.querySelector('.pdf-chip.on').textContent;
+    if (mode() !== 'NAME') throw new Error('starts as ' + mode());
     const saved = async () => (await api.init()).profile.firstPageFolders.includes(state.folder);
-    b.click();
-    await __t.waitFor(() => b.textContent === '[X] ALSO READ PAGE 1 OF PDFS' && !document.body.classList.contains('busy'), 'button on');
+    chip(true).click();
+    await __t.waitFor(() => mode() === 'NAME + PAGE 1' && !document.body.classList.contains('busy'), 'page 1 on');
     await __t.waitFor(() => /only page 1/i.test(__t.botText()), 'what-it-reads notice');
     if (!(await saved())) throw new Error('not saved on');
-    b.click();
-    await __t.waitFor(() => b.textContent === '[ ] ALSO READ PAGE 1 OF PDFS' && !document.body.classList.contains('busy'), 'button off');
+    chip(false).click();
+    await __t.waitFor(() => mode() === 'NAME' && !document.body.classList.contains('busy'), 'back to name');
     if (await saved()) throw new Error('still saved on');
     return 'ok';`],
   // Last, so a failure can't strand the other steps on a foreign page. Red-team F15.
