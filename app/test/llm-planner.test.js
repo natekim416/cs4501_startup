@@ -776,3 +776,32 @@ test('REVIEW-R2-nit cutting at 500 steps, or an answer moving files elsewhere, l
   const empty = made.filter((n) => fs.readdirSync(path.join(root, n)).length === 0);
   assert.deepStrictEqual(empty, ['Empty On Purpose']);
 });
+
+test('DOCKER docker without buildx (builder du fails) still opens the folder, and offers images but no build cache', () => {
+  const root = tmp();
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a');
+  const dockerRun = (cmd, args) => {
+    const a = args.join(' ');
+    if (a.startsWith('info')) return '{}';
+    if (a.startsWith('image ls')) return '{"ID":"img2","Repository":"node","Tag":"18","Size":"1.1GB"}';
+    if (a.startsWith('ps')) return '';
+    if (a.startsWith('builder du')) throw Object.assign(new Error('docker: unknown command: docker builder du'), { status: 1 });
+    return '';
+  };
+  const engine = new Engine({ dataDir: tmp(), apiKey: '', home: tmp(), trashDir: tmp(), dockerRun, xcodeRun: () => '' });
+  engine.profile.setZone(root, 'free');
+  assert.doesNotThrow(() => engine.openFolder(root));
+  assert.deepStrictEqual(engine.docker.map((d) => d.type), ['docker-image']);
+});
+
+test('DOCKER if containers can\'t be listed, no image is offered (any might be in use)', () => {
+  const { dockerItems } = require('../backend/ecosystems/docker');
+  const run = (cmd, args) => {
+    const a = args.join(' ');
+    if (a.startsWith('info')) return '{}';
+    if (a.startsWith('image ls')) return '{"ID":"img2","Repository":"node","Tag":"18","Size":"1.1GB"}';
+    if (a.startsWith('ps')) throw new Error('permission denied');
+    return '';
+  };
+  assert.deepStrictEqual(dockerItems({ run }).items, []);
+});

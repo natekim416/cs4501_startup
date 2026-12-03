@@ -620,8 +620,13 @@ class Engine {
   }
 
   // US-09: Docker images no container uses, and the build cache. Re-checked at approval, like Xcode.
+  // Whatever Docker does, scanning a folder must still work: a failure means no Docker items.
   findDocker() {
-    return dockerItems({ run: this.dockerRun });
+    try {
+      return dockerItems({ run: this.dockerRun });
+    } catch {
+      return { available: false, message: "I couldn't read Docker's state, so I left Docker out.", items: [], volumes: [] };
+    }
   }
 
   // A reply with nothing to approve.
