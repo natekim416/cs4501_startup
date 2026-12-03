@@ -17,12 +17,12 @@ test('US-22 a batch that still fails after 3 tries does not hide the other batch
   assert.strictEqual(merged.questions.length, 1);
 });
 
-test('US-22 with Claude, a 900-file folder is sent in batches of 300 or fewer (the first alone, the rest at the same time), that together cover every file, and comes back as one plan', async () => {
+test('US-22 with Claude, a 1,300-file folder is sent in batches of 400 or fewer (the first starts alone, the rest once it answers), that together cover every file, and comes back as one plan', async () => {
   const path = require('path');
   const { tmp, write, sentPart } = require('./helpers');
   const { Engine } = require('../../backend/engine');
   const root = tmp();
-  for (let i = 0; i < 900; i++) write(path.join(root, `f${String(i).padStart(3, '0')}.pdf`), `file ${i}`);
+  for (let i = 0; i < 1300; i++) write(path.join(root, `f${String(i).padStart(3, '0')}.pdf`), `file ${i}`);
   const seen = [];
   const client = { beta: { messages: { create: async (req) => {
     // Files are rows [id, relative path, bytes, date, duplicate group].
@@ -36,9 +36,9 @@ test('US-22 with Claude, a 900-file folder is sent in batches of 300 or fewer (t
   engine.profile.setZone(root, 'free');
   engine.scanFolder(root);
   const plan = await engine.plan('Organize everything');
-  assert.strictEqual(seen.length, 3);
-  assert.ok(seen.every((b) => b.length <= 300));
-  assert.strictEqual(new Set(seen.flat()).size, 900);
-  assert.strictEqual(plan.actions.length, 3, 'one plan with each batch\'s action');
-  assert.strictEqual(new Set(plan.actions.map((a) => a.id)).size, 3, 'action ids are unique across batches');
+  assert.strictEqual(seen.length, 4);
+  assert.ok(seen.every((b) => b.length <= 400));
+  assert.strictEqual(new Set(seen.flat()).size, 1300);
+  assert.strictEqual(plan.actions.length, 4, 'one plan with each batch\'s action');
+  assert.strictEqual(new Set(plan.actions.map((a) => a.id)).size, 4, 'action ids are unique across batches');
 });

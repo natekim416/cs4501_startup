@@ -270,7 +270,7 @@ test('PERF-4 a duplicate group is never split across parts', () => {
 
 test('PERF-4 the cached prefix (system prompt and folder context) is byte-identical across parts, and part 1 goes first', async () => {
   const root = tmp();
-  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(4, '0')}.txt`), `x${i}`);
   const order = [];
   const client = { requests: [], beta: { messages: { create: async (req) => {
     client.requests.push(req);
@@ -293,7 +293,7 @@ test('PERF-4 the cached prefix (system prompt and folder context) is byte-identi
 test('PERF-5 one part timing out keeps the other parts, and the timed-out request is aborted', async () => {
   const { sentPart } = require('./stories/helpers');
   const root = tmp();
-  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(4, '0')}.txt`), `x${i}`);
   let call = 0;
   let hungSignal = null;
   const client = { beta: { messages: { create: async (req, options) => {
@@ -468,7 +468,7 @@ test('REVIEW-2 a file name with a newline is scanned on its own, not split acros
 
 test('REVIEW-3 if Claude can\'t be reached for part 1 of a big folder, the real error shows and no other part starts', async () => {
   const root = tmp();
-  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(4, '0')}.txt`), `x${i}`);
   let calls = 0;
   const client = { beta: { messages: { create: async () => {
     calls += 1;
@@ -606,4 +606,173 @@ test('REVIEW-F1 a broken ClamAV caches nothing as checked, even with an odd-name
   const fixed = fakeClam({ clamscan: `[ "$1" = "--version" ] && exit 0\ncase "$*" in *--file-list=*) echo "${evil}: Win.Test.Fake-1 FOUND"; exit 1;; esac\nexit 0` });
   const second = scanFiles(files, { exec: fixed.exec });
   assert.deepStrictEqual(second.findings.map((f) => path.basename(f.path)), ['evil.txt'], 'evil.txt was scanned again and found');
+});
+
+// ---- Efficiency round 2: grouped moves, early start, stop at the 500-step cap ----
+
+test('EFF-1 grouped moves become one ordinary move per file before checking, and run like any plan', async () => {
+  const root = tmp();
+  for (const n of ['a.png', 'b.png', 'c.pdf']) fs.writeFileSync(path.join(root, n), n);
+  const client = { beta: { messages: { create: async (req) => {
+    const rows = sentPart(req).files;
+    const id = (name) => rows.find((r) => r[1] === name)[0];
+    const plan = { summary: 's', questions: [], actions: [{ id: 'm1', op: 'mkdir', path: 'Images', dest: '', keep: '', reason: 'folder' }],
+      moves: [{ files: [id('a.png'), id('b.png')], dest: 'Images', reason: 'pictures' }] };
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  const plan = await engine.plan('organize');
+  const moves = plan.actions.filter((a) => a.op === 'move');
+  assert.deepStrictEqual(moves.map((a) => [path.basename(a.path), a.dest, a.reason]), [['a.png', path.join(root, 'Images'), 'pictures'], ['b.png', path.join(root, 'Images'), 'pictures']]);
+  assert.ok(moves.every((a) => /^mv-f\d+$/.test(a.id)), 'ids name the file');
+  const run = engine.execute(plan.planId, plan.actions.map((a) => a.id));
+  assert.ok(run.ok);
+  assert.ok(fs.existsSync(path.join(root, 'Images', 'a.png')) && fs.existsSync(path.join(root, 'c.pdf')));
+});
+
+test('EFF-1 a grouped move to an unsafe destination is still refused by the checker', async () => {
+  const root = tmp();
+  fs.writeFileSync(path.join(root, 'a.png'), 'a');
+  const plan = { summary: 's', questions: [], actions: [], moves: [{ files: ['f0'], dest: '../outside', reason: 'away' }] };
+  const client = fakeClient([plan, plan, plan]);
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  const res = await engine.plan('organize');
+  assert.strictEqual(res.actions.length, 0);
+  assert.match(res.attempts[0].errors.join(' '), /\.\./);
+  assert.ok(fs.existsSync(path.join(root, 'a.png')));
+});
+
+test('EFF-1 grouped moves inside an answer option are applied instantly too', async () => {
+  const root = tmp();
+  for (const n of ['a.pdf', 'b.pdf']) fs.writeFileSync(path.join(root, n), n);
+  const plan = { summary: 's', moves: [], actions: [{ id: 'm1', op: 'mkdir', path: 'Old', dest: '', keep: '', reason: 'folder' }],
+    questions: [{ text: 'Move both?', memo: 'pdfs', options: ['Yes', 'No'], if_chosen: [{ option: 'Yes', actions: [], moves: [{ files: ['f0', 'f1'], dest: 'Old', reason: 'old' }] }, { option: 'No', actions: [], moves: [] }] }] };
+  const client = fakeClient([plan]);
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  await engine.plan('organize');
+  const next = await engine.answer('Move both?', 'Yes');
+  assert.strictEqual(client.requests.length, 1, 'no second call');
+  assert.strictEqual(next.actions.filter((a) => a.op === 'move').length, 2);
+});
+
+test('EFF-3 the other parts start once part 1 starts answering, not after it finishes', async () => {
+  const { EventEmitter } = require('events');
+  const root = tmp();
+  for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(4, '0')}.txt`), `x${i}`);
+  const log = [];
+  let n = 0;
+  const empty = { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ summary: 's', actions: [], moves: [], questions: [] }) }] };
+  const client = { beta: { messages: { stream: () => {
+    const me = ++n;
+    const s = new EventEmitter();
+    log.push(`start ${me}`);
+    setTimeout(() => s.emit('streamEvent', { type: 'message_start' }), 5);
+    s.finalMessage = () => new Promise((r) => setTimeout(() => { log.push(`end ${me}`); r(empty); }, me === 1 ? 80 : 5));
+    return s;
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  await engine.plan('organize');
+  assert.strictEqual(log[0], 'start 1');
+  assert.ok(log.indexOf('start 2') < log.indexOf('end 1'), log.join(', '));
+});
+
+test('EFF-4 parts past the 500-step cap are not sent to Claude, and the plan says to ask again', async () => {
+  const root = tmp();
+  for (let i = 0; i < 4100; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(4, '0')}.txt`), `x${i}`);
+  let calls = 0;
+  const client = { beta: { messages: { create: async (req) => {
+    calls += 1;
+    const ids = sentPart(req).files.map((r) => r[0]);
+    const plan = { summary: 's', questions: [], actions: [{ id: 'm1', op: 'mkdir', path: `P${calls}`, dest: '', keep: '', reason: 'folder' }], moves: [{ files: ids, dest: `P${calls}`, reason: 'sort' }] };
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  const plan = await engine.plan('organize');
+  assert.ok(calls < 10, `${calls} of 10 parts were sent`);
+  assert.strictEqual(plan.actions.length, 500);
+  assert.ok(plan.questions.some((q) => /ask again for the rest/.test(q.text)));
+});
+
+test('REVIEW-R2-1 grouped moves that ungroup to more than 500 steps keep the first 500 instead of failing the whole plan', async () => {
+  const root = tmp();
+  for (let i = 0; i < 400; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  let calls = 0;
+  const client = { beta: { messages: { create: async (req) => {
+    calls += 1;
+    const ids = sentPart(req).files.map((r) => r[0]);
+    const folders = Array.from({ length: 150 }, (_, k) => `F${k}`);
+    const plan = { summary: 's', questions: [],
+      actions: folders.map((f, k) => ({ id: `d${k}`, op: 'mkdir', path: f, dest: '', keep: '', reason: 'folder' })),
+      moves: folders.map((f, k) => ({ files: ids.filter((_, j) => j % 150 === k), dest: f, reason: 'sort' })) };
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  const plan = await engine.plan('sort into 150 folders');
+  assert.strictEqual(calls, 1, 'passes on the first try');
+  // The first 500 steps, minus new folders whose files were all cut (they'd be created empty).
+  assert.ok(plan.actions.length <= 500 && plan.actions.length > 400, String(plan.actions.length));
+  const fed = new Set(plan.actions.filter((a) => a.op === 'move').map((a) => a.dest));
+  assert.ok(plan.actions.filter((a) => a.op === 'mkdir').every((a) => fed.has(a.path)), 'no folder is left without files');
+  assert.ok(plan.questions.some((q) => /ask again for the rest/.test(q.text)));
+  assert.ok(!plan.questions.some((q) => /couldn't make a safe plan/.test(q.text)));
+});
+
+test('REVIEW-R2-2 an answer that moves a file the plan already moves replaces that move, and runs as chosen', async () => {
+  const root = tmp();
+  for (const n of ['resume-2023.pdf', 'resume-2026.pdf']) fs.writeFileSync(path.join(root, n), n);
+  const plan = { summary: 's',
+    actions: [{ id: 'a1', op: 'mkdir', path: 'Resumes', dest: '', keep: '', reason: 'folder' }],
+    moves: [{ files: ['f0', 'f1'], dest: 'Resumes', reason: 'resumes' }],
+    questions: [{ text: 'Archive the 2023 resume instead?', memo: 'old resume', options: ['Yes, archive it', 'No'], if_chosen: [
+      { option: 'Yes, archive it', actions: [{ id: 'q1', op: 'mkdir', path: 'Archive', dest: '', keep: '', reason: 'folder' }], moves: [{ files: ['f0'], dest: 'Archive', reason: 'old' }] },
+      { option: 'No', actions: [], moves: [] }] }] };
+  const client = fakeClient([plan]);
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  const first = await engine.plan('organize');
+  const old = first.actions.find((a) => a.op === 'move' && a.path.endsWith('resume-2023.pdf')).path;
+  const next = await engine.answer('Archive the 2023 resume instead?', 'Yes, archive it');
+  assert.strictEqual(client.requests.length, 1);
+  const movesOfOld = next.actions.filter((a) => a.op === 'move' && a.path === old);
+  assert.deepStrictEqual(movesOfOld.map((a) => path.basename(a.dest)), ['Archive'], 'one move, to Archive');
+  assert.doesNotMatch(next.summary, /Added 1 step/);
+  const run = engine.execute(next.planId, next.actions.map((a) => a.id));
+  assert.ok(run.ok);
+  assert.ok(fs.existsSync(path.join(root, 'Archive', 'resume-2023.pdf')));
+  assert.ok(fs.existsSync(path.join(root, 'Resumes', 'resume-2026.pdf')));
+});
+
+test('REVIEW-R2-nit cutting at 500 steps, or an answer moving files elsewhere, leaves no empty new folder; a folder asked for on its own stays', async () => {
+  const root = tmp();
+  for (let i = 0; i < 400; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  const client = { beta: { messages: { create: async (req) => {
+    const ids = sentPart(req).files.map((r) => r[0]);
+    const folders = Array.from({ length: 150 }, (_, k) => `F${k}`);
+    const plan = { summary: 's', questions: [],
+      actions: [...folders.map((f, k) => ({ id: `d${k}`, op: 'mkdir', path: f, dest: '', keep: '', reason: 'folder' })), { id: 'e', op: 'mkdir', path: 'Empty On Purpose', dest: '', keep: '', reason: 'asked for' }],
+      moves: folders.map((f, k) => ({ files: ids.filter((_, j) => j % 150 === k), dest: f, reason: 'sort' })) };
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  const plan = await engine.plan('sort');
+  const run = engine.execute(plan.planId, plan.actions.map((a) => a.id));
+  assert.ok(run.ok);
+  const made = fs.readdirSync(root).filter((n) => fs.statSync(path.join(root, n)).isDirectory());
+  const empty = made.filter((n) => fs.readdirSync(path.join(root, n)).length === 0);
+  assert.deepStrictEqual(empty, ['Empty On Purpose']);
 });

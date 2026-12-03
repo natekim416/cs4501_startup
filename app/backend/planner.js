@@ -6,15 +6,19 @@ const { projectInfo } = require('./devclutter');
 const { courseCodes } = require('./intent');
 
 const MODEL = 'claude-opus-5-5';
-// Files per part. Files go as compact rows and the shared context is cached, so a part can be this big.
-const MAX_FILES_IN_PROMPT = 300;
+// Files per part. Moves come back grouped, so a part this size stays well under the 16k-token answer cap;
+// 400 leaves room under the checker's 500 steps for folders and other steps (anything over is cut to 500).
+const MAX_FILES_IN_PROMPT = 400;
 
 const PLAN_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['summary', 'actions', 'questions'],
+  required: ['summary', 'actions', 'moves', 'questions'],
   properties: {
     summary: { type: 'string' },
+    // Grouped moves: one entry per destination folder (far fewer tokens than one action per file). The app
+    // turns each into ordinary move actions before anything checks the plan.
+    moves: { type: 'array', items: null },
     actions: {
       type: 'array',
       items: {
@@ -41,7 +45,7 @@ const PLAN_SCHEMA = {
           text: { type: 'string' },
           memo: { type: 'string' },
           options: { type: 'array', items: { type: 'string' } },
-          if_chosen: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['option', 'actions'], properties: { option: { type: 'string' }, actions: { type: 'array', items: null } } } },
+          if_chosen: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['option', 'actions', 'moves'], properties: { option: { type: 'string' }, actions: { type: 'array', items: null }, moves: { type: 'array', items: null } } } },
         },
       },
     },
@@ -49,6 +53,14 @@ const PLAN_SCHEMA = {
 };
 // An answer is applied without asking Claude again, so each option carries the exact actions it adds.
 PLAN_SCHEMA.properties.questions.items.properties.if_chosen.items.properties.actions.items = PLAN_SCHEMA.properties.actions.items;
+const MOVE_GROUP = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['files', 'dest', 'reason'],
+  properties: { files: { type: 'array', items: { type: 'string' } }, dest: { type: 'string' }, reason: { type: 'string' } },
+};
+PLAN_SCHEMA.properties.moves.items = MOVE_GROUP;
+PLAN_SCHEMA.properties.questions.items.properties.if_chosen.items.properties.moves.items = MOVE_GROUP;
 
 const SYSTEM = `You are Cleanasaurus, a careful file-organizing assistant that runs on the user's own computer.
 You turn the user's request into a plan of file actions. You never touch files yourself: a validator checks your plan, then the user approves it.
@@ -59,9 +71,11 @@ How to name things (use "" for fields an op does not use):
 - Anything else (rebuildable_items, package_caches, trash_items, ml_models, docker_items, xcode_items): the exact path or id given.
 - files rows are [id, path relative to the folder, bytes, modified date, duplicate group (0 = none), first_page_course (only when present)]. duplicate_groups list file ids.
 
+Moving files: put moves in "moves", one entry per destination folder: {"files": [file ids], "dest": relative folder, "reason": one short reason for the group}. Create the folder with a mkdir action. Use a "move" action only for a file that needs its own reason. The same goes for "if_chosen" entries.
+
 Actions:
 - mkdir: create folder "path".
-- move: move file "path" into existing folder "dest" (create it with an earlier mkdir if needed).
+- move: move file "path" into existing folder "dest" (create it with an earlier mkdir if needed). Prefer "moves" groups.
 - rename: rename file "path" to the full new path "dest".
 - trash_duplicate: remove "path" because it is byte-identical to "keep". Only use for files listed in the same duplicate group.
 - quarantine: isolate "path". Only for files listed in malware_findings.
@@ -183,7 +197,7 @@ function makeClient(apiKey) {
 }
 
 async function llmPlan(args) {
-  const { apiKey, signal, client = makeClient(apiKey) } = args;
+  const { apiKey, signal, onStarted, client = makeClient(apiKey) } = args;
   // signal: the engine aborts it on timeout, so a slow request stops (and stops billing) instead of running on.
   // One SDK retry for a busy or failed connection (429, 5xx, network) before an answer starts streaming
   // (review #4); the abort signal still stops it on timeout.
@@ -192,9 +206,15 @@ async function llmPlan(args) {
   let response;
   try {
     // Streamed, so a long answer never hits an HTTP timeout. (Test stand-ins only have create.)
-    response = typeof client.beta.messages.stream === 'function'
-      ? await client.beta.messages.stream(body, options).finalMessage()
-      : await client.beta.messages.create(body, options);
+    if (typeof client.beta.messages.stream === 'function') {
+      const stream = client.beta.messages.stream(body, options);
+      // message_start arrives once the input (and so the cache) is processed: other parts may start now.
+      if (onStarted) stream.on('streamEvent', (event) => event.type === 'message_start' && onStarted());
+      response = await stream.finalMessage();
+    } else {
+      response = await client.beta.messages.create(body, options);
+    }
+    if (onStarted) onStarted();
   } catch (err) {
     if (signal && signal.aborted) throw err;
     throw new Error(friendlyApiError(err));
@@ -230,6 +250,22 @@ function expandRefs(plan, { scan, refs }) {
     if (a.op === 'move' || a.op === 'rename') a.dest = asFolder(a.dest);
     if (a.op === 'trash_duplicate') a.keep = expand(a.keep);
   };
+  // Each group becomes one ordinary move per file, after the plan's own actions (so its mkdirs come first),
+  // with an id that names the file ("mv-f12"), so a checker error points at the right file.
+  const ungroup = (holder) => {
+    if (!holder || typeof holder !== 'object' || !Array.isArray(holder.moves)) return;
+    if (!Array.isArray(holder.actions)) holder.actions = holder.actions == null ? [] : holder.actions;
+    if (!Array.isArray(holder.actions)) return; // not a plan shape: the checker reports it
+    for (const g of holder.moves) {
+      if (!g || typeof g !== 'object' || !Array.isArray(g.files)) continue;
+      for (const f of g.files) {
+        holder.actions.push({ id: `mv-${f}`, op: 'move', path: f, dest: g.dest, keep: '', reason: typeof g.reason === 'string' ? g.reason : '' });
+      }
+    }
+    delete holder.moves;
+  };
+  ungroup(plan);
+  for (const q of Array.isArray(plan.questions) ? plan.questions : []) for (const c of (q && Array.isArray(q.if_chosen) ? q.if_chosen : [])) ungroup(c);
   for (const a of Array.isArray(plan.actions) ? plan.actions : []) fix(a);
   for (const q of Array.isArray(plan.questions) ? plan.questions : []) {
     for (const c of (q && Array.isArray(q.if_chosen) ? q.if_chosen : [])) for (const a of (c && Array.isArray(c.actions) ? c.actions : [])) fix(a);

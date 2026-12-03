@@ -336,27 +336,28 @@ class Engine {
       // US-22: a big folder goes to Claude in batches; each batch is planned and checked on its own, then
       // the merged plan is checked once more against the whole folder below.
       const groups = batches(this.snapshot.files, MAX_FILES_IN_PROMPT, this.snapshot.duplicates);
-      // Speed: part 1 runs alone so it writes the API cache for the shared context; the rest then read it,
-      // up to 8 at a time. Results keep their part order.
+      // Speed: part 1 goes first so it writes the API cache for the shared context. The other parts start as
+      // soon as part 1's answer begins (the cache is written by then), up to 8 at a time, rather than after
+      // part 1 finishes. Results keep their part order.
       const results = new Array(groups.length);
       let nextPart = 1;
       // A part that fails (a timeout, an API error) is kept as a failed part, so the parts that worked, and
       // were paid for, still make the plan; mergeBatchPlans turns the failure into a question.
-      const planPart = async (n, group) => {
+      const planPart = async (n, group, onStarted) => {
         try {
-          await planOnePart(n, group);
+          await planOnePart(n, group, onStarted);
         } catch (err) {
           attempts.push({ attempt: 'error', ok: false, errors: [err.message], batch: n + 1 });
           onAttempt(attempts.at(-1));
           results[n] = { ok: false, actions: [], questions: [], error: err.message, thrown: err };
         }
       };
-      const planOnePart = async (n, group) => {
+      const planOnePart = async (n, group, onStarted) => {
         const inBatch = new Set(group.map((f) => f.path));
         const scanPart = { ...this.snapshot, files: group, duplicates: this.snapshot.duplicates.filter((g) => g.files.every((f) => inBatch.has(f))) };
         // Mac-wide items (build folders, caches, Docker, models, Xcode, the Trash) go to the first batch only,
         // so each is planned once (round 3 F2).
-        const part = n === 0 ? { ...ctx, scan: scanPart } : { ...ctx, scan: scanPart, dev: [], caches: [], trashItems: [], xcode: [], docker: [], ml: [] };
+        const part = n === 0 ? { ...ctx, scan: scanPart, onStarted } : { ...ctx, scan: scanPart, dev: [], caches: [], trashItems: [], xcode: [], docker: [], ml: [] };
         const r = await this.attemptPlan(request, part, onAttempt);
         attempts.push(...r.attempts.map((a) => ({ ...a, batch: n + 1 })));
         const prefix = (a) => ({ ...a, id: `b${n + 1}-${a.id}` });
@@ -364,21 +365,37 @@ class Engine {
         // Answers apply instantly (if_chosen), so their actions get the same part prefix to keep ids unique.
         const questions = (Array.isArray(r.plan.questions) ? r.plan.questions : []).filter((q) => q && typeof q === 'object')
           .map((q) => (Array.isArray(q.if_chosen) ? { ...q, if_chosen: q.if_chosen.map((c) => (c && Array.isArray(c.actions) ? { ...c, actions: c.actions.filter((a) => a && typeof a === 'object').map(prefix) } : c)) } : q));
-        results[n] = { ok: r.check.ok, actions, questions, error: r.check.ok ? null : r.check.errors[0] && r.check.errors[0].message };
+        results[n] = { ok: r.check.ok, actions, questions, truncated: Boolean(r.plan.truncatedFrom), error: r.check.ok ? null : r.check.errors[0] && r.check.errors[0].message };
       };
+      // One plan holds at most 500 steps, so once the parts that finished already have that many, the rest
+      // aren't sent to Claude at all (they'd be thrown away); the user approves and asks again for the rest.
+      // Only parts that passed count: a failed part's actions are thrown away (review round 2 #3).
+      const planned = () => results.reduce((sum, r) => sum + (r && r.ok ? r.actions.length : 0), 0);
+      let skipped = 0;
       const worker = async () => {
         while (nextPart < groups.length) {
           const n = nextPart++;
+          if (planned() >= MAX_ACTIONS_PER_PLAN) {
+            results[n] = { ok: true, actions: [], questions: [], skipped: true };
+            skipped += 1;
+            continue;
+          }
           await planPart(n, groups[n]);
         }
       };
-      await planPart(0, groups[0]);
-      // Part 1 couldn't reach Claude at all (bad key, no network, no credit): say that, as a single folder
-      // would, instead of starting the other parts into the same wall (review #3).
-      if (results[0].thrown) throw results[0].thrown;
-      await Promise.allSettled(Array.from({ length: Math.min(8, groups.length - 1) }, worker));
-      if (results.every((r) => r.thrown)) throw results[0].thrown;
+      let release;
+      const othersMayStart = new Promise((resolve) => (release = resolve));
+      const first = planPart(0, groups[0], release).finally(release);
+      await othersMayStart;
+      // Part 1 couldn't reach Claude at all (bad key, no network, no credit): it fails before any answer
+      // starts, so say that, as a single folder would, instead of starting the other parts (review #3).
+      if (results[0] && results[0].thrown) throw results[0].thrown;
+      await Promise.allSettled([first, ...Array.from({ length: Math.min(8, groups.length - 1) }, worker)]);
+      if (results.every((r) => r.thrown || r.skipped)) throw results[0].thrown || new Error('Nothing was planned.');
       const merged = mergeBatchPlans(results);
+      if ((skipped || results.some((r) => r.truncated)) && merged.actions.length <= MAX_ACTIONS_PER_PLAN) {
+        merged.questions.push({ text: `This folder needs more changes than fit in one plan, so this plan has the first ${merged.actions.length}. Approve it, then ask again for the rest.`, options: ['OK'] });
+      }
       // One plan is capped at 500 actions; keep the first 500 and say so, rather than drop it all (round 3 F3).
       if (merged.actions.length > MAX_ACTIONS_PER_PLAN) {
         merged.actions = merged.actions.slice(0, MAX_ACTIONS_PER_PLAN);
@@ -401,9 +418,11 @@ class Engine {
       }
     }
 
+    const tooMany = plan.truncatedFrom ? [{ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'] }] : [];
     const questions = Array.isArray(plan.questions)
       ? plan.questions.filter((q) => q && typeof q.text === 'string' && Array.isArray(q.options)).map((q) => ({ text: q.text, options: q.options.filter((o) => typeof o === 'string'), ...(typeof q.memo === 'string' ? { memo: q.memo } : {}) }))
       : [];
+    questions.push(...tooMany);
     if (!check.ok) {
       // Still failing after the retries: keep only the actions that pass on their own, and ask.
       const bad = new Set(check.errors.map((e) => e.action).filter(Boolean));
@@ -514,6 +533,13 @@ class Engine {
       const raw = made.plan && typeof made.plan === 'object' ? made.plan : { summary: '', actions: null, questions: [] };
       // Claude's ids and relative paths become absolute paths before anything checks the plan.
       plan = expandRefs(structuredClone(raw), ctx);
+      // Grouped moves only become single steps here, after Claude answered, so Claude can't keep a plan under
+      // the checker's 500 steps itself. Keep the first 500 (folders and other steps come before the ungrouped
+      // moves, so nothing kept depends on what's cut) and tell the user to ask again (review round 2 #1).
+      if (Array.isArray(plan.actions) && plan.actions.length > MAX_ACTIONS_PER_PLAN) {
+        plan.truncatedFrom = plan.actions.length;
+        plan.actions = dropOrphanFolders(plan.actions, plan.actions.slice(0, MAX_ACTIONS_PER_PLAN));
+      }
       this.matchRealNames(plan, ctx);
       check = validate(plan, ctx);
       const attempt = { attempt: i, ok: check.ok, errors: check.errors.map((e) => e.message) };
@@ -656,11 +682,19 @@ class Engine {
     if (chosen) {
       const prev = this.lastPlan.plan;
       const current = (prev.actions || []).filter((a) => a && typeof a === 'object').map(({ checked, note, ...a }) => a);
-      const ids = new Set(current.map((a) => a.id));
-      const added = chosen.actions.filter((a) => a && typeof a === 'object' && !ids.has(a.id));
+      // The chosen option wins for any file it acts on: the plan's own step on that file (or with the same id)
+      // is replaced, not kept with the choice dropped (review round 2 #2: both used to be "mv-f0").
+      const added = chosen.actions.filter((a) => a && typeof a === 'object');
+      const addedIds = new Set(added.map((a) => a.id));
+      const addedFiles = new Set(added.filter((a) => a.op !== 'mkdir').map((a) => a.path));
+      const kept = current.filter((a) => !addedIds.has(a.id) && (a.op === 'mkdir' || !addedFiles.has(a.path)));
+      const replaced = current.length - kept.length;
+      const steps = (n) => `${n} step${n === 1 ? '' : 's'}`;
       const preset = {
-        summary: added.length ? `Got it: ${choice}. Added ${added.length} step${added.length === 1 ? '' : 's'} to the plan.` : `Got it: ${choice}. The plan stays the same.`,
-        actions: [...current, ...added],
+        summary: !added.length ? `Got it: ${choice}. The plan stays the same.`
+          : replaced ? `Got it: ${choice}. Updated the plan (${steps(added.length)} from your choice, replacing ${steps(replaced)}).`
+            : `Got it: ${choice}. Added ${steps(added.length)} to the plan.`,
+        actions: dropOrphanFolders([...current, ...added], [...kept, ...added]),
         questions: (prev.questions || []).filter((q) => q !== asked),
       };
       return this.plan(request, onAttempt, { preset });
@@ -789,6 +823,17 @@ class Engine {
     this.track('undo', { undone: result.undone, needsRebuild: result.needsRebuild.length });
     return result;
   }
+}
+
+// A new folder whose every move or rename was cut (the 500-step cap) or replaced (an answer) would be created
+// empty, so it's dropped. A folder that never had any file going into it was asked for on its own and stays.
+function dropOrphanFolders(before, after) {
+  const into = (a) => (a && (a.op === 'move' ? a.dest : a.op === 'rename' && typeof a.dest === 'string' ? path.dirname(a.dest) : null));
+  const fed = (list, dir) => list.some((a) => {
+    const d = into(a);
+    return typeof d === 'string' && typeof dir === 'string' && (path.resolve(d) === path.resolve(dir) || path.resolve(d).startsWith(path.resolve(dir) + path.sep));
+  });
+  return after.filter((a) => !(a && a.op === 'mkdir') || !fed(before, a.path) || fed(after, a.path));
 }
 
 function folderMtime(folder) {
