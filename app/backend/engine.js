@@ -324,7 +324,11 @@ class Engine {
         merged.actions = merged.actions.slice(0, MAX_ACTIONS_PER_PLAN);
         merged.questions.push({ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'] });
       }
-      plan = { summary: `I planned this folder in ${groups.length} parts of up to ${MAX_FILES_IN_PROMPT} files.`, actions: merged.actions, questions: merged.questions };
+      // A big folder's reply is short bullets by kind of step, like a single plan's (each part's own summary would repeat).
+      const WORDS = { mkdir: 'new folders', move: 'files to move', rename: 'files to rename', trash_duplicate: 'duplicate copies to the Trash', quarantine: 'risky files to quarantine', delete_rebuildable: 'build folders to delete (rebuildable)', clear_cache: 'caches to clear', delete_from_trash: 'Trash items to delete for good', remove_simulator: 'simulators to remove', remove_docker: 'Docker items to remove' };
+      const counts = merged.actions.reduce((m, a) => m.set(a.op, (m.get(a.op) || 0) + 1), new Map());
+      const bullets = [...counts].map(([op, n]) => `- ${n} ${WORDS[op] || op}`);
+      plan = { summary: bullets.length ? `Plan (${groups.length} parts, checked together):\n${bullets.join('\n')}` : `I looked at this folder in ${groups.length} parts and found nothing safe to change.`, actions: merged.actions, questions: merged.questions };
       check = validate(plan, ctx);
     } else {
       const presetCheck = preset && validate(preset, ctx);
@@ -448,6 +452,7 @@ class Engine {
       const made = await withTimeout(makePlan({ request, ...ctx, previous, apiKey: this.apiKey, client: this.llmClient || undefined, local: this.mode === 'local' }), this.planTimeoutMs);
       // Red-team F11: whatever comes back, the rest of the app only ever sees a plan-shaped object.
       plan = made.plan && typeof made.plan === 'object' ? made.plan : { summary: '', actions: null, questions: [] };
+      this.matchRealNames(plan, ctx);
       check = validate(plan, ctx);
       const attempt = { attempt: i, ok: check.ok, errors: check.errors.map((e) => e.message) };
       attempts.push(attempt);
@@ -456,6 +461,39 @@ class Engine {
       previous = { plan, errors: check.errors };
     }
     return { plan, check, attempts };
+  }
+
+  // macOS names screenshots and recordings with a narrow no-break space before AM/PM ("7.54.49\u202fPM.png"),
+  // and Claude writes it back as a plain space, so the checker saw a file that "does not exist". A path that
+  // doesn't exist is matched to the one scanned path that differs only in spaces or Unicode form; anything
+  // else is left as written, for the checker to judge as before.
+  matchRealNames(plan, ctx) {
+    const norm = (p) => String(p).normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ');
+    const known = [
+      ...ctx.scan.files.map((f) => f.path),
+      ...(ctx.scan.dirs || []).map((d) => path.join(ctx.scan.root, d)),
+      ...(ctx.trashItems || []).map((t) => t.path),
+      ...(ctx.dev || []).map((d) => d.path),
+    ];
+    const byNorm = new Map();
+    for (const k of known) {
+      const n = norm(k);
+      byNorm.set(n, byNorm.has(n) && byNorm.get(n) !== k ? null : k);
+    }
+    const fix = (p) => {
+      if (typeof p !== 'string' || !p || fs.existsSync(p)) return p;
+      const real = byNorm.get(norm(p));
+      return real || p;
+    };
+    const fixAction = (a) => {
+      if (!a || typeof a !== 'object') return;
+      a.path = fix(a.path);
+      a.keep = fix(a.keep);
+    };
+    for (const a of Array.isArray(plan.actions) ? plan.actions : []) fixAction(a);
+    for (const q of Array.isArray(plan.questions) ? plan.questions : []) {
+      for (const c of (q && Array.isArray(q.if_chosen) ? q.if_chosen : [])) for (const a of (c && Array.isArray(c.actions) ? c.actions : [])) fixAction(a);
+    }
   }
 
   // US-08: Xcode build data and simulators unused long enough to offer. Run again at approval, so a

@@ -170,3 +170,24 @@ test('LLM-ANSWER-UNSAFE an if_chosen action that fails the checker falls back to
   assert.strictEqual(client.requests.length, 2, 'an unsafe preset is never used; Claude plans again');
   assert.ok(!next.actions.some((a) => a.id === 'x1'));
 });
+
+test('LLM-NAMES a macOS screenshot name (narrow no-break space before PM) still matches when Claude writes a plain space', async () => {
+  const root = tmp();
+  const real = path.join(root, 'Screenshot 2026-10-09 at 7.54.49 PM.png');
+  fs.writeFileSync(real, 'png');
+  const notes = path.join(root, 'Screenshots');
+  const typed = path.join(root, 'Screenshot 2026-10-09 at 7.54.49 PM.png');
+  const client = fakeClient([{ summary: 's', questions: [], actions: [
+    { id: 'm1', op: 'mkdir', path: notes, dest: '', keep: '', reason: 'folder' },
+    { id: 'a1', op: 'move', path: typed, dest: notes, keep: '', reason: 'screenshot' },
+  ] }]);
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  const plan = await engine.plan('organize');
+  assert.strictEqual(client.requests.length, 1, 'passes on the first try');
+  assert.strictEqual(plan.actions.find((a) => a.id === 'a1').path, real);
+  const run = engine.execute(plan.planId, plan.actions.map((a) => a.id));
+  assert.ok(run.ok);
+  assert.ok(fs.existsSync(path.join(notes, path.basename(real))));
+});
