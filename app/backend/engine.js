@@ -26,6 +26,9 @@ const MAX_ATTEMPTS = 3;
 // and a plan right after opening a folder reuses that scan if the folder hasn't changed.
 const INVENTORY_TTL_MS = 5 * 60 * 1000;
 const RESCAN_SKIP_MS = 30 * 1000;
+// Parts planned at the same time. A 5,000-file folder is 13 parts; with 8 at a time it waited through two
+// rounds of Claude calls. The SDK retries once if the API says it's busy.
+const MAX_PARALLEL_PARTS = 16;
 const OPS = ['mkdir', 'move', 'rename', 'trash_duplicate', 'quarantine', 'delete_rebuildable', 'clear_cache', 'remove_simulator', 'remove_docker', 'delete_from_trash'];
 const ESTIMATE_GAP = 0.1;
 
@@ -72,8 +75,9 @@ const MAX_ACTIONS_PER_PLAN = 500;
 const MAX_FIRST_PAGES = 400;
 
 class Engine {
-  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 150000, dockerRun = null, readPdfPages = readFirstPages } = {}) {
+  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 150000, dockerRun = null, readPdfPages = readFirstPages, maxParallelParts = MAX_PARALLEL_PARTS } = {}) {
     this.planTimeoutMs = planTimeoutMs;
+    this.maxParallelParts = maxParallelParts;
     // US-23: reads page 1 of PDFs in opted-in folders. Tests pass a fake. Results are kept per file, so a
     // rescan doesn't reopen a PDF that hasn't changed.
     this.readPdfPages = readPdfPages;
@@ -332,12 +336,20 @@ class Engine {
     const ml = namedModels.length ? this.findMl(namedModels) : this.ml;
     const ctx = { scan: this.snapshot, dev, caches: this.caches, findings: this.findings, profile: this.profile, named: intent.matched, intent, home: this.home, condaExports: this.condaExports, trashDir: this.trashDir, trashItems: this.trashItems, xcode: this.xcode, docker: this.docker, dockerMessage: this.dockerMessage, ml, refs: fileRefs(this.snapshot), projectMemo: this.projectMemo };
     let { plan, check, attempts } = { plan: null, check: null, attempts: [] };
-    if (this.mode === 'llm' && this.snapshot.files.length > MAX_FILES_IN_PROMPT) {
+    // An answer applied to the last plan (preset) is checked as it is, for a folder of any size; only if it
+    // fails is Claude asked again. (It used to be honored only for single-part folders, so on a big folder
+    // every answer re-planned the whole folder.)
+    const presetCheck = preset && validate(preset, ctx);
+    if (presetCheck && presetCheck.ok) {
+      const attempt = { attempt: 1, ok: true, errors: [], applied: true };
+      onAttempt(attempt);
+      ({ plan, check, attempts } = { plan: preset, check: presetCheck, attempts: [attempt] });
+    } else if (this.mode === 'llm' && this.snapshot.files.length > MAX_FILES_IN_PROMPT) {
       // US-22: a big folder goes to Claude in batches; each batch is planned and checked on its own, then
       // the merged plan is checked once more against the whole folder below.
       const groups = batches(this.snapshot.files, MAX_FILES_IN_PROMPT, this.snapshot.duplicates);
       // Speed: part 1 goes first so it writes the API cache for the shared context. The other parts start as
-      // soon as part 1's answer begins (the cache is written by then), up to 8 at a time, rather than after
+      // soon as part 1's answer begins (the cache is written by then), up to 16 at a time, rather than after
       // part 1 finishes. Results keep their part order.
       const results = new Array(groups.length);
       let nextPart = 1;
@@ -390,7 +402,7 @@ class Engine {
       // Part 1 couldn't reach Claude at all (bad key, no network, no credit): it fails before any answer
       // starts, so say that, as a single folder would, instead of starting the other parts (review #3).
       if (results[0] && results[0].thrown) throw results[0].thrown;
-      await Promise.allSettled([first, ...Array.from({ length: Math.min(8, groups.length - 1) }, worker)]);
+      await Promise.allSettled([first, ...Array.from({ length: Math.min(this.maxParallelParts, groups.length - 1) }, worker)]);
       if (results.every((r) => r.thrown || r.skipped)) throw results[0].thrown || new Error('Nothing was planned.');
       const merged = mergeBatchPlans(results);
       if ((skipped || results.some((r) => r.truncated)) && merged.actions.length <= MAX_ACTIONS_PER_PLAN) {
@@ -408,14 +420,7 @@ class Engine {
       plan = { summary: bullets.length ? `Plan (${groups.length} parts, checked together):\n${bullets.join('\n')}` : `I looked at this folder in ${groups.length} parts and found nothing safe to change.`, actions: merged.actions, questions: merged.questions };
       check = validate(plan, ctx);
     } else {
-      const presetCheck = preset && validate(preset, ctx);
-      if (presetCheck && presetCheck.ok) {
-        const attempt = { attempt: 1, ok: true, errors: [], applied: true };
-        onAttempt(attempt);
-        ({ plan, check, attempts } = { plan: preset, check: presetCheck, attempts: [attempt] });
-      } else {
-        ({ plan, check, attempts } = await this.attemptPlan(request, ctx, onAttempt));
-      }
+      ({ plan, check, attempts } = await this.attemptPlan(request, ctx, onAttempt));
     }
 
     const tooMany = plan.truncatedFrom ? [{ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'] }] : [];

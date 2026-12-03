@@ -684,7 +684,7 @@ test('EFF-3 the other parts start once part 1 starts answering, not after it fin
   assert.ok(log.indexOf('start 2') < log.indexOf('end 1'), log.join(', '));
 });
 
-test('EFF-4 parts past the 500-step cap are not sent to Claude, and the plan says to ask again', async () => {
+test('EFF-4 parts past the 500-step cap (beyond those already running) are not sent to Claude, and the plan says to ask again', async () => {
   const root = tmp();
   for (let i = 0; i < 4100; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(4, '0')}.txt`), `x${i}`);
   let calls = 0;
@@ -694,7 +694,7 @@ test('EFF-4 parts past the 500-step cap are not sent to Claude, and the plan say
     const plan = { summary: 's', questions: [], actions: [{ id: 'm1', op: 'mkdir', path: `P${calls}`, dest: '', keep: '', reason: 'folder' }], moves: [{ files: ids, dest: `P${calls}`, reason: 'sort' }] };
     return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
   } } } };
-  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp(), maxParallelParts: 8 });
   engine.profile.setZone(root, 'free');
   engine.scanFolder(root);
   const plan = await engine.plan('organize');
@@ -804,4 +804,33 @@ test('DOCKER if containers can\'t be listed, no image is offered (any might be i
     return '';
   };
   assert.deepStrictEqual(dockerItems({ run }).items, []);
+});
+
+test('QUESTIONS the same question from several parts (same memo and options) becomes one, and answering it applies every part', async () => {
+  const root = tmp();
+  for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(4, '0')}.txt`), `x${i}`);
+  let calls = 0;
+  const client = { beta: { messages: { create: async (req) => {
+    calls += 1;
+    const first = sentPart(req).files[0][0];
+    const plan = { summary: 's', actions: [], moves: [], questions: [{ text: `Remove duplicates in part ${calls}?`, memo: 'Duplicates', options: ['Remove the extra copies', 'Leave them alone'],
+      if_chosen: [{ option: 'Remove the extra copies', actions: [{ id: 'k1', op: 'mkdir', path: `Done-${first}`, dest: '', keep: '', reason: 'r' }], moves: [] }, { option: 'Leave them alone', actions: [], moves: [] }] }] };
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  const plan = await engine.plan('organize');
+  assert.strictEqual(calls, 3);
+  const dup = plan.questions.filter((q) => q.memo === 'Duplicates');
+  assert.strictEqual(dup.length, 1, 'one question, not one per part');
+  const next = await engine.answer(dup[0].text, 'Remove the extra copies');
+  assert.strictEqual(calls, 3, 'no new call');
+  assert.strictEqual(next.actions.filter((a) => a.op === 'mkdir').length, 3, 'every part\'s choice applied');
+});
+
+test('QUESTIONS failed parts are reported in one line, not one bubble each', () => {
+  const { mergeBatchPlans } = require('../backend/planner');
+  const merged = mergeBatchPlans([{ ok: true, actions: [], questions: [] }, { ok: false, actions: [] }, { ok: false, actions: [] }]);
+  assert.deepStrictEqual(merged.questions.map((q) => q.text), ["I couldn't make a safe plan for parts 2, 3 of this folder, so I left them out. The rest is ready."]);
 });

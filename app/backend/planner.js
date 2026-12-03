@@ -97,6 +97,7 @@ Rules:
 - Don't propose deleting anything in a project with uncommitted: true or last_changed_days under 30 unless the user named that project; the validator will reject it anyway.
 - If the user says which classes or projects they're done with, delete only artifacts from those projects (use the "projects" list; course codes like "CS 3140" match folder names like cs3140-hw1). Put the project name at the start of each reason. If you can't tell which projects they mean, ask with the candidate projects as options instead of guessing.
 - A file with first_page_course is a PDF whose first page the app read on this Mac because the user opted in: it's the course code printed there, and "none" means page 1 had no course code. When sorting school files, treat it like a course code in the file name (move the file to School/CS2150 for "CS 2150") and start the reason with "course code on page 1: CS 2150". Put a "none" file in School/Unsorted, or ask.
+- Exact duplicates (same duplicate group) in ordinary folders are not a question: add trash_duplicate for each extra copy, keeping the copy in the better place (the user can uncheck it, and it goes to the Trash). Ask only when a copy is inside a project or app folder where removing it could break something, and then ask once for all of them, with memo "Duplicates" and the options "Remove the extra copies" and "Leave them alone".
 - If something is ambiguous or unusual (files that look like versions of each other, a request that could mean two things), do not guess: add a question with 2-4 short options and leave those files alone. Give each question a "memo": a 2-5 word topic label for DINO MEMORY, e.g. "Trash cleanup" or "Resume versions"; reuse the same memo when asking about the same topic again. Also give "if_chosen": one entry per option with the exact actions to add if the user picks it (an empty list if that option adds nothing). These actions follow every rule above, are not also in "actions", and have ids unique across the whole plan. The user's answer is applied from this list without asking you again.
 - If you receive validator errors, fix exactly those problems and return the full corrected plan.`;
 
@@ -509,6 +510,7 @@ function mergeBatchPlans(results) {
   const actions = [];
   const questions = [];
   const seen = new Set();
+  const failed = [];
   results.forEach((r, i) => {
     // The same action from two batches is planned once.
     if (r.ok) {
@@ -520,11 +522,39 @@ function mergeBatchPlans(results) {
       }
       // A part's own questions (look-alike versions and the like) are kept, not dropped.
       questions.push(...(r.questions || []));
-    }
-    // No raw checker text here: it can carry full paths (round 3 F6). The Safety Log has the details.
-    else questions.push({ text: `I couldn't make a safe plan for part ${i + 1} of this folder, so I left it out. The rest is ready.`, options: ['OK'] });
+    } else if (!r.skipped) failed.push(i + 1);
   });
-  return { actions, questions };
+  // No raw checker text here: it can carry full paths (round 3 F6). The Safety Log has the details.
+  if (failed.length) {
+    const parts = failed.length === 1 ? `part ${failed[0]}` : `parts ${failed.join(', ')}`;
+    questions.push({ text: `I couldn't make a safe plan for ${parts} of this folder, so I left ${failed.length === 1 ? 'it' : 'them'} out. The rest is ready.`, options: ['OK'] });
+  }
+  return { actions, questions: mergeQuestions(questions) };
+}
+
+// Each part asks on its own, so the same question ("Duplicates": remove or leave?) came back once per part.
+// Questions with the same memo and the same options become one; answering it applies every part's choice.
+function mergeQuestions(questions) {
+  const out = [];
+  const byKey = new Map();
+  for (const q of questions) {
+    const memo = q && typeof q.memo === 'string' ? q.memo.trim().toLowerCase() : '';
+    const key = memo && Array.isArray(q.options) ? `${memo}|${q.options.join('|')}` : null;
+    const into = key && byKey.get(key);
+    if (!into) {
+      const copy = { ...q, ...(Array.isArray(q.if_chosen) ? { if_chosen: q.if_chosen.map((c) => (c && typeof c === 'object' ? { ...c, actions: [...(c.actions || [])] } : c)) } : {}) };
+      if (key) byKey.set(key, copy);
+      out.push(copy);
+      continue;
+    }
+    for (const c of Array.isArray(q.if_chosen) ? q.if_chosen : []) {
+      if (!c || typeof c !== 'object') continue;
+      const same = (into.if_chosen || []).find((x) => x && x.option === c.option);
+      if (same) same.actions.push(...(c.actions || []));
+      else (into.if_chosen = into.if_chosen || []).push({ ...c, actions: [...(c.actions || [])] });
+    }
+  }
+  return out;
 }
 
 module.exports = { makeClient, localModeNotice, batches, mergeBatchPlans, MAX_FILES_IN_PROMPT, makePlan, demoPlan, PLAN_SCHEMA, MODEL, buildRequest, expandRefs, fileRefs, SYSTEM };
