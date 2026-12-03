@@ -102,7 +102,9 @@ function labelPath(p, opts = {}) {
 
 // Bytes that deleting dir would really free. A file hard-linked from outside (pnpm's shared store)
 // frees nothing, and a file linked twice inside dir counts once.
-function measureFreeable(dir) {
+// onStat: called with every entry's lstat, so a caller that needs something else from the same files
+// (the newest use time, for models) gets it from this one walk.
+function measureFreeable(dir, onStat = null) {
   const inodes = new Map();
   const stack = [dir];
   while (stack.length) {
@@ -113,6 +115,7 @@ function measureFreeable(dir) {
     } catch {
       continue;
     }
+    if (onStat) onStat(st);
     if (st.isDirectory()) {
       try {
         for (const e of fs.readdirSync(p)) stack.push(path.join(p, e));

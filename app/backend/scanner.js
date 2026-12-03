@@ -55,24 +55,37 @@ function describe(full, root) {
   }
 }
 
+// Reads in 1 MiB steps, so files over 2 GiB hash too (readFileSync throws ERR_FS_FILE_TOO_LARGE on them).
 function hashFile(file) {
   const hash = crypto.createHash('sha256');
-  hash.update(fs.readFileSync(file));
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1 << 20);
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
   return hash.digest('hex');
 }
 
-// Speed: a file whose path, size and modified time haven't changed keeps its hash between scans, so asking
-// again (or answering a question) doesn't re-read every large file. Any change to the file means a new key.
+const HEAD_BYTES = 65536;
+
+// Speed: a file keeps its hashes between scans while its size and modified time are unchanged. Keyed by
+// path only, so the cache holds one entry per file instead of growing with every change.
 const hashCache = new Map();
-const cacheKey = (f) => `${f.path}|${f.size}|${f.modified}`;
-function cachedHash(f, fn, prefix) {
-  const key = `${prefix}|${cacheKey(f)}`;
-  if (!hashCache.has(key)) hashCache.set(key, fn(f.path));
-  return hashCache.get(key);
+function cachedHash(f, kind, fn) {
+  let entry = hashCache.get(f.path);
+  if (!entry || entry.size !== f.size || entry.mtime !== f.modified) {
+    entry = { size: f.size, mtime: f.modified, value: {} };
+    hashCache.set(f.path, entry);
+  }
+  if (!(kind in entry.value)) entry.value[kind] = fn(f.path);
+  return entry.value[kind];
 }
 
 // The first 64 KB is enough to tell most same-size files apart without reading them whole.
-function hashHead(file, bytes = 65536) {
+function hashHead(file, bytes = HEAD_BYTES) {
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(bytes);
@@ -99,7 +112,7 @@ function findDuplicates(files) {
     for (const f of group) {
       let head;
       try {
-        head = cachedHash(f, hashHead, 'head');
+        head = cachedHash(f, 'head', hashHead);
       } catch {
         continue;
       }
@@ -108,7 +121,8 @@ function findDuplicates(files) {
     }
     for (const f of [...byHead.values()].filter((g) => g.length > 1).flat()) {
       try {
-        f.sha256 = cachedHash(f, hashFile, 'full');
+        // A file of 64 KB or less was read whole for its head hash, so that hash is already the full one.
+        f.sha256 = f.size <= HEAD_BYTES ? cachedHash(f, 'head', hashHead) : cachedHash(f, 'full', hashFile);
       } catch {
         continue;
       }

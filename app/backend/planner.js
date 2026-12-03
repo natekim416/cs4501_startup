@@ -2,13 +2,12 @@
 // With an Anthropic API key it asks Claude; without one it falls back to an offline
 // rule-based planner so the app can still be demoed (shown as DEMO MODE in the UI).
 const path = require('path');
-const Anthropic = require('@anthropic-ai/sdk');
 const { projectInfo } = require('./devclutter');
 const { courseCodes } = require('./intent');
 
 const MODEL = 'claude-opus-5-5';
-// Smaller parts answer much faster, and the engine plans several at once (speed fix).
-const MAX_FILES_IN_PROMPT = 50;
+// Files per part. Files go as compact rows and the shared context is cached, so a part can be this big.
+const MAX_FILES_IN_PROMPT = 300;
 
 const PLAN_SCHEMA = {
   type: 'object',
@@ -54,7 +53,13 @@ PLAN_SCHEMA.properties.questions.items.properties.if_chosen.items.properties.act
 const SYSTEM = `You are Cleanasaurus, a careful file-organizing assistant that runs on the user's own computer.
 You turn the user's request into a plan of file actions. You never touch files yourself: a validator checks your plan, then the user approves it.
 
-Actions (all paths absolute; use "" for fields an op does not use):
+How to name things (use "" for fields an op does not use):
+- A file in the folder being cleaned: its id from the files list, e.g. "f12", in "path" and "keep".
+- A folder inside the folder being cleaned: its path relative to that folder, e.g. "School/CS2150", in "path" for mkdir and in "dest" for move. For rename, "dest" is the new path relative to the folder.
+- Anything else (rebuildable_items, package_caches, trash_items, ml_models, docker_items, xcode_items): the exact path or id given.
+- files rows are [id, path relative to the folder, bytes, modified date, duplicate group (0 = none), first_page_course (only when present)]. duplicate_groups list file ids.
+
+Actions:
 - mkdir: create folder "path".
 - move: move file "path" into existing folder "dest" (create it with an earlier mkdir if needed).
 - rename: rename file "path" to the full new path "dest".
@@ -83,37 +88,32 @@ Rules:
 
 // Course code, age, and uncommitted work for a project, so Claude can match "done with CS 3140"
 // and avoid proposing work in progress. The validator still checks all of it independently.
-function describeProject(project) {
+// memo: the engine's per-scan map, so git and the last-change walk run once per project, not per part and try.
+function describeProject(project, memo = null) {
+  if (memo && memo.has(project)) return memo.get(project);
   const info = projectInfo(project);
   const code = courseCodes(path.basename(project))[0];
-  return { course: code ? `${code.replace(/\d+$/, '').toUpperCase()} ${code.match(/\d+$/)[0]}` : null, last_changed_days: info.lastChangedDays, uncommitted: info.uncommitted };
+  const out = { course: code ? `${code.replace(/\d+$/, '').toUpperCase()} ${code.match(/\d+$/)[0]}` : null, last_changed_days: info.lastChangedDays, uncommitted: info.uncommitted };
+  if (memo) memo.set(project, out);
+  return out;
 }
 
-function summarizeScan(scan, findings, profile, dev = [], caches = [], trashItems = [], xcode = [], docker = [], ml = []) {
-  const dupIndex = new Map();
-  scan.duplicates.forEach((g, i) => g.files.forEach((f) => dupIndex.set(f, i + 1)));
-  const files = scan.files.slice(0, MAX_FILES_IN_PROMPT).map((f) => ({
-    path: f.path,
-    size: f.size,
-    modified: f.modified.slice(0, 10),
-    duplicate_group: dupIndex.get(f.path) || null,
-    // US-23: only the course code page 1 gave, never the page's text, and only for opted-in folders.
-    ...(f.firstPage && { first_page_course: f.firstPage.course === 'Unsorted' ? 'none' : f.firstPage.course.replace(/^([A-Z]+)(\d+)$/, '$1 $2') }),
-  }));
+// Short ids for the folder's files ("f0", "f1", ...), from the whole scan so every part uses the same ones.
+function fileRefs(scan) {
+  const idOf = new Map();
+  const pathOf = new Map();
+  scan.files.forEach((f, i) => {
+    idOf.set(f.path, `f${i}`);
+    pathOf.set(`f${i}`, f.path);
+  });
+  return { idOf, pathOf };
+}
+
+// The part of the request that is the same for every part and every retry: it's cached by the API.
+function folderContext(scan, profile) {
   return {
     folder: scan.root,
-    existing_subfolders: scan.dirs.map((d) => path.join(scan.root, d)),
-    files,
-    files_omitted: Math.max(0, scan.files.length - MAX_FILES_IN_PROMPT),
-    duplicate_groups: scan.duplicates.map((g, i) => ({ group: i + 1, files: g.files })),
-    malware_findings: findings.map((f) => ({ path: f.path, evidence: f.evidence })),
-    rebuildable_items: dev.filter((d) => d.label === 'rebuildable').map((d) => ({ path: d.path, project: path.basename(d.project), bytes: d.bytes, how: d.reason, ...describeProject(d.project) })),
-    projects: [...new Set(dev.map((d) => d.project))].map((p) => ({ name: path.basename(p), ...describeProject(p) })),
-    package_caches: caches.map((c) => ({ path: c.path, bytes: c.bytes, how: c.reason })),
-    trash_items: trashItems.slice(0, 400).map((t) => ({ path: t.path, bytes: t.bytes })),
-    ml_models: ml.filter((x) => x.offered).map((x) => ({ path: x.path, model: x.model, bytes: x.bytes, last_used_days: x.days, how: x.reason })),
-    docker_items: docker.map((d) => ({ path: d.path, name: d.name, bytes: d.bytes, how: d.reason })),
-    xcode_items: xcode.map((x) => ({ path: x.path, kind: x.type === 'simulator' ? 'simulator runtime' : 'Xcode DerivedData', bytes: x.bytes, how: x.reason })),
+    existing_subfolders: [...scan.dirs].sort(),
     zones: profile.data.zones,
     allowed_destination_roots: profile.data.targetPlan.destRoots.length ? profile.data.targetPlan.destRoots : [scan.root],
     target_plan_notes: profile.data.targetPlan.notes,
@@ -122,23 +122,81 @@ function summarizeScan(scan, findings, profile, dev = [], caches = [], trashItem
   };
 }
 
-async function llmPlan({ request, scan, dev, caches, trashItems = [], xcode = [], docker = [], ml = [], findings, profile, previous, apiKey, client = new Anthropic({ apiKey, timeout: 140000, maxRetries: 1 }) }) {
-  let content = `User request: ${request}\n\nFolder snapshot (file names and metadata only):\n${JSON.stringify(summarizeScan(scan, findings, profile, dev, caches, trashItems, xcode, docker, ml))}`;
+// This part's files as compact rows, plus the items outside the folder (absolute paths or ids).
+function summarizeScan(scan, findings, profile, dev = [], caches = [], trashItems = [], xcode = [], docker = [], ml = [], refs = fileRefs(scan), projectMemo = null) {
+  const dupIndex = new Map();
+  scan.duplicates.forEach((g, i) => g.files.forEach((f) => dupIndex.set(f, i + 1)));
+  const ref = (p) => refs.idOf.get(p) || p;
+  // A part keeps whole duplicate groups, so it can run a little over MAX_FILES_IN_PROMPT; this is the hard cap.
+  const shown = scan.files.slice(0, MAX_FILES_IN_PROMPT * 2);
+  const files = shown.map((f) => {
+    const row = [ref(f.path), f.rel || path.relative(scan.root, f.path), f.size, f.modified.slice(0, 10), dupIndex.get(f.path) || 0];
+    // US-23: only the course code page 1 gave, never the page's text, and only for opted-in folders.
+    if (f.firstPage) row.push(f.firstPage.course === 'Unsorted' ? 'none' : f.firstPage.course.replace(/^([A-Z]+)(\d+)$/, '$1 $2'));
+    return row;
+  });
+  return {
+    files,
+    files_omitted: Math.max(0, scan.files.length - shown.length),
+    duplicate_groups: scan.duplicates.map((g, i) => ({ group: i + 1, files: g.files.map(ref) })),
+    malware_findings: findings.map((f) => ({ path: ref(f.path), evidence: f.evidence })),
+    rebuildable_items: dev.filter((d) => d.label === 'rebuildable').map((d) => ({ path: d.path, project: path.basename(d.project), bytes: d.bytes, how: d.reason, ...describeProject(d.project, projectMemo) })),
+    projects: [...new Set(dev.map((d) => d.project))].map((p) => ({ name: path.basename(p), ...describeProject(p, projectMemo) })),
+    package_caches: caches.map((c) => ({ path: c.path, bytes: c.bytes, how: c.reason })),
+    trash_items: trashItems.slice(0, 400).map((t) => ({ path: t.path, bytes: t.bytes })),
+    ml_models: ml.filter((x) => x.offered).map((x) => ({ path: x.path, model: x.model, bytes: x.bytes, last_used_days: x.days, how: x.reason })),
+    docker_items: docker.map((d) => ({ path: d.path, name: d.name, bytes: d.bytes, how: d.reason })),
+    xcode_items: xcode.map((x) => ({ path: x.path, kind: x.type === 'simulator' ? 'simulator runtime' : 'Xcode DerivedData', bytes: x.bytes, how: x.reason })),
+  };
+}
+
+// The request: cached system prompt, cached folder context, then this part. Exported so tests read it the
+// same way Claude does.
+function buildRequest({ request, scan, dev, caches, trashItems = [], xcode = [], docker = [], ml = [], findings, profile, previous, refs, projectMemo }) {
+  const part = summarizeScan(scan, findings, profile, dev, caches, trashItems, xcode, docker, ml, refs || fileRefs(scan), projectMemo);
+  const content = [
+    { type: 'text', text: `Folder context (the same for every part):\n${JSON.stringify(folderContext(scan, profile))}`, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: `User request: ${request}\n\nThis part (file names and metadata only):\n${JSON.stringify(part)}` },
+  ];
+  const messages = [{ role: 'user', content }];
+  // A retry keeps the earlier turns as they were (the cached prefix still matches) and adds Claude's plan as
+  // its own turn, then only the checker's errors.
   if (previous) {
-    content += `\n\nYour previous plan FAILED validation:\n${previous.errors.map((e) => `- ${e.action ? `[${e.action}] ` : ''}${e.message}`).join('\n')}\n\nPrevious plan:\n${JSON.stringify(previous.plan)}\n\nReturn a corrected full plan.`;
+    messages.push({ role: 'assistant', content: [{ type: 'text', text: JSON.stringify(previous.plan) }] });
+    messages.push({ role: 'user', content: [{ type: 'text', text: `Your previous plan FAILED validation:\n${previous.errors.map((e) => `- ${e.action ? `[${e.action}] ` : ''}${e.message}`).join('\n')}\n\nReturn a corrected full plan.` }] });
   }
+  return {
+    model: MODEL,
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: PLAN_SCHEMA } },
+    system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+    messages,
+  };
+}
+
+// The SDK loads only when Claude is first used (local and demo modes never need it; it cost ~55 ms at startup).
+function makeClient(apiKey) {
+  const Anthropic = require('@anthropic-ai/sdk');
+  return new Anthropic({ apiKey, maxRetries: 1 });
+}
+
+async function llmPlan(args) {
+  const { apiKey, signal, client = makeClient(apiKey) } = args;
+  // signal: the engine aborts it on timeout, so a slow request stops (and stops billing) instead of running on.
+  // One SDK retry for a busy or failed connection (429, 5xx, network) before an answer starts streaming
+  // (review #4); the abort signal still stops it on timeout.
+  const options = { signal, maxRetries: 1 };
+  const body = buildRequest(args);
   let response;
   try {
-    response = await client.beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: PLAN_SCHEMA } },
-      system: SYSTEM,
-      messages: [{ role: 'user', content }],
-    });
+    // Streamed, so a long answer never hits an HTTP timeout. (Test stand-ins only have create.)
+    response = typeof client.beta.messages.stream === 'function'
+      ? await client.beta.messages.stream(body, options).finalMessage()
+      : await client.beta.messages.create(body, options);
   } catch (err) {
+    if (signal && signal.aborted) throw err;
     throw new Error(friendlyApiError(err));
   }
   if (response.stop_reason === 'refusal') throw new Error('The model declined this request.');
@@ -149,6 +207,34 @@ async function llmPlan({ request, scan, dev, caches, trashItems = [], xcode = []
     // Unparseable output becomes a validation error so the retry loop can fix it.
     return { summary: '', actions: null, questions: [] };
   }
+}
+
+// Claude names files by id and folders by relative path (fewer tokens). Turn them back into absolute paths
+// before anything checks the plan. A path with ".." is left as written, so the checker still rejects it.
+function expandRefs(plan, { scan, refs }) {
+  const { pathOf } = refs || fileRefs(scan);
+  const dotDot = (v) => v.split(/[\\/]/).includes('..');
+  const expand = (v) => {
+    if (typeof v !== 'string' || !v) return v;
+    if (pathOf.has(v)) return pathOf.get(v);
+    if (path.isAbsolute(v) || dotDot(v)) return v;
+    return path.join(scan.root, v);
+  };
+  // Ids name files only, so they're read only where a file goes ("path" of a file op, "keep"). A folder
+  // called "f3" in mkdir or dest stays a folder name (review #9).
+  const asFolder = (v) => (typeof v !== 'string' || !v || path.isAbsolute(v) || dotDot(v) ? v : path.join(scan.root, v));
+  const fix = (a) => {
+    if (!a || typeof a !== 'object') return;
+    if (a.op === 'mkdir') a.path = asFolder(a.path);
+    else if (a.op !== 'remove_docker' && a.op !== 'remove_simulator') a.path = expand(a.path);
+    if (a.op === 'move' || a.op === 'rename') a.dest = asFolder(a.dest);
+    if (a.op === 'trash_duplicate') a.keep = expand(a.keep);
+  };
+  for (const a of Array.isArray(plan.actions) ? plan.actions : []) fix(a);
+  for (const q of Array.isArray(plan.questions) ? plan.questions : []) {
+    for (const c of (q && Array.isArray(q.if_chosen) ? q.if_chosen : [])) for (const a of (c && Array.isArray(c.actions) ? c.actions : [])) fix(a);
+  }
+  return plan;
 }
 
 // Red-team F13: what the user sees when Claude can't be reached. Never the raw response, which can
@@ -356,9 +442,28 @@ async function makePlan(args) {
 }
 
 // US-22: a big folder is planned in batches small enough for one request each.
-function batches(files, size = MAX_FILES_IN_PROMPT) {
+// Parts of up to `size` files. Members of one duplicate group always land in the same part, so trashing a
+// copy can be planned against its kept copy (a part may run over by the size of one group).
+function batches(files, size = MAX_FILES_IN_PROMPT, duplicates = []) {
+  const groupOf = new Map();
+  for (const g of duplicates) for (const f of g.files) groupOf.set(f, g.files);
+  const byPath = new Map(files.map((f) => [f.path, f]));
+  const placed = new Set();
   const out = [];
-  for (let i = 0; i < files.length; i += size) out.push(files.slice(i, i + size));
+  let current = [];
+  for (const f of files) {
+    if (placed.has(f.path)) continue;
+    const unit = (groupOf.get(f.path) || [f.path]).map((p) => byPath.get(p)).filter((x) => x && !placed.has(x.path));
+    if (current.length && current.length + unit.length > size) {
+      out.push(current);
+      current = [];
+    }
+    for (const x of unit) {
+      placed.add(x.path);
+      current.push(x);
+    }
+  }
+  if (current.length) out.push(current);
   return out;
 }
 
@@ -386,4 +491,4 @@ function mergeBatchPlans(results) {
   return { actions, questions };
 }
 
-module.exports = { localModeNotice, batches, mergeBatchPlans, MAX_FILES_IN_PROMPT, makePlan, demoPlan, PLAN_SCHEMA, MODEL };
+module.exports = { makeClient, localModeNotice, batches, mergeBatchPlans, MAX_FILES_IN_PROMPT, makePlan, demoPlan, PLAN_SCHEMA, MODEL, buildRequest, expandRefs, fileRefs, SYSTEM };

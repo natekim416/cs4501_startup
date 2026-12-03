@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { tmp, write, age, makeJsProject } = require('./helpers');
+const { tmp, write, age, makeJsProject, sentSystem, sentPart } = require('./helpers');
 
 // A temp folder that's removed when the test ends.
 function tempDir(t) {
@@ -244,10 +244,10 @@ test('US-08 Claude is told which Xcode items it may use, and how', async (t) => 
   engine.scanFolder(root);
   await engine.plan('Clean up Xcode');
   const sent = client.requests[0];
-  const snapshot = JSON.parse(sent.messages[0].content.split('\n').slice(3).join('\n'));
+  const snapshot = sentPart(sent);
   assert.deepStrictEqual(snapshot.xcode_items.map((x) => x.path).sort(), [dd, `simulator:${IOS16}`].sort());
-  assert.match(sent.system, /remove_simulator/);
-  assert.match(sent.system, /xcode_items/);
-  assert.match(sent.system, /~\/Library is a never zone[^\n]*xcode_items/, 'the rules tell Claude ~/Library is closed except for xcode_items');
+  assert.match(sentSystem(sent), /remove_simulator/);
+  assert.match(sentSystem(sent), /xcode_items/);
+  assert.match(sentSystem(sent), /~\/Library is a never zone[^\n]*xcode_items/, 'the rules tell Claude ~/Library is closed except for xcode_items');
   assert.ok(sent.output_config.format.schema.properties.actions.items.properties.op.enum.includes('remove_simulator'));
 });

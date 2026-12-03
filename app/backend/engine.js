@@ -5,7 +5,7 @@ const path = require('path');
 const { scan } = require('./scanner');
 const { findArtifacts, lastChanged, labelPath, toolCaches, exportCondaEnv, rebuildProof, INACTIVE_DAYS } = require('./devclutter');
 const { listTrash } = require('./trash');
-const { xcodeItems, xcrunFor } = require('./ecosystems/xcode');
+const { xcodeItems, xcrunFor, isDerivedData } = require('./ecosystems/xcode');
 const { dockerItems, dockerFor, reportDockerFreed } = require('./ecosystems/docker');
 const { mlItems } = require('./ecosystems/ml');
 const { matchProjects, matchProtect, courseCodes } = require('./intent');
@@ -14,14 +14,18 @@ const { rebuild } = require('./rebuild');
 const { breakdown } = require('./breakdown');
 const { scanFiles } = require('./malware');
 const { validate } = require('./validator');
-const { makePlan, batches, mergeBatchPlans, localModeNotice, MAX_FILES_IN_PROMPT } = require('./planner');
+const { makePlan, batches, mergeBatchPlans, localModeNotice, MAX_FILES_IN_PROMPT, expandRefs, fileRefs, makeClient } = require('./planner');
 const { sweepOffer, lastSemesterEnd } = require('./semester');
 const { Executor } = require('./executor');
-const { Profile, protectName } = require('./profile');
+const { Profile, protectName, clearRepoCache } = require('./profile');
 const { courseFor, courseInName, readFirstPages, firstPageNotice } = require('./first-page');
 const { UsageLog } = require('./usage-log');
 
 const MAX_ATTEMPTS = 3;
+// Speed: the Mac-wide inventory (package caches, Xcode, Docker, models, the Trash) is reused for 5 minutes,
+// and a plan right after opening a folder reuses that scan if the folder hasn't changed.
+const INVENTORY_TTL_MS = 5 * 60 * 1000;
+const RESCAN_SKIP_MS = 30 * 1000;
 const OPS = ['mkdir', 'move', 'rename', 'trash_duplicate', 'quarantine', 'delete_rebuildable', 'clear_cache', 'remove_simulator', 'remove_docker', 'delete_from_trash'];
 const ESTIMATE_GAP = 0.1;
 
@@ -50,12 +54,17 @@ function countOps(actions) {
 }
 
 // Red-team F13: a model that never answers can't leave the app stuck on "Planning...".
-function withTimeout(promise, ms) {
+// Runs start(signal) with a time limit. On timeout the signal is aborted, so the HTTP request really stops.
+function withTimeout(start, ms) {
+  const controller = new AbortController();
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Claude didn't answer within ${Math.round(ms / 1000)} seconds. Try again, or ask for something smaller.`)), ms);
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Claude didn't answer within ${Math.round(ms / 1000)} seconds. Try again, or ask for something smaller.`));
+    }, ms);
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([start(controller.signal), timeout]).finally(() => clearTimeout(timer));
 }
 
 const MAX_ACTIONS_PER_PLAN = 500;
@@ -119,6 +128,7 @@ class Engine {
   // US-23: turn page-1 reading on or off for a folder. Returns the one-time notice, or null after that.
   setFirstPage(folder, on) {
     this.profile.setFirstPage(folder, on === true);
+    this.lastScan = null; // page 1 is read during the scan, so the next plan scans again
     const first = on === true && !this.profile.data.firstPageExplained;
     if (first) {
       this.profile.data.firstPageExplained = true;
@@ -186,11 +196,9 @@ class Engine {
     return { ...info, sweep: this.sweepOffer() };
   }
 
-  scanFolder(folder) {
-    this.folder = folder;
-    this.snapshot = scan(folder);
-    const firstPagesRead = this.readFirstPagesFor(this.snapshot.files);
-    this.dev = findArtifacts(folder);
+  // Package caches, Xcode, Docker, models and the Trash: asked again only when missing or over 5 minutes old.
+  refreshInventory() {
+    if (this.inventoryAt && Date.now() - this.inventoryAt <= INVENTORY_TTL_MS) return;
     this.caches = toolCaches(this.home);
     this.xcode = this.findXcode();
     const docker = this.findDocker();
@@ -198,6 +206,33 @@ class Engine {
     this.dockerMessage = docker.message;
     this.ml = this.findMl();
     this.trashItems = listTrash(this.trashDir);
+    this.inventoryAt = Date.now();
+  }
+
+  refreshNamed(request) {
+    const r = String(request).toLowerCase();
+    if (/xcode|simulator|deriveddata/.test(r)) this.xcode = this.findXcode();
+    if (/docker/.test(r)) {
+      const docker = this.findDocker();
+      this.docker = docker.items;
+      this.dockerMessage = docker.message;
+    }
+    if (/model|hugging ?face|\bml\b/.test(r)) this.ml = this.findMl();
+    if (/cache/.test(r)) this.caches = toolCaches(this.home);
+    if (/trash|bin\b/.test(r)) this.trashItems = listTrash(this.trashDir);
+  }
+
+  // The folder itself is always rescanned (cheap: unchanged files keep their hashes). The Mac-wide inventory
+  // is refreshed only when it's missing, older than 5 minutes, or something ran since.
+  scanFolder(folder) {
+    clearRepoCache(); // git projects may have appeared or gone since the last scan
+    this.folder = folder;
+    this.snapshot = scan(folder);
+    this.lastScan = { folder, at: Date.now(), mtime: folderMtime(folder) };
+    this.projectMemo = new Map(); // course, age and git state per project, for this scan
+    const firstPagesRead = this.readFirstPagesFor(this.snapshot.files);
+    this.dev = findArtifacts(folder);
+    this.refreshInventory();
     this.exportCondaEnvs();
     const malware = scanFiles(this.snapshot.files);
     this.unknownApps = malware.findings.filter((f) => f.quarantine === false);
@@ -248,7 +283,14 @@ class Engine {
       this.track('plan', { refused: true, zone: 'never' });
       return this.emptyResult(`This folder is in a NEVER zone (${this.profile.zoneInfo(this.folder).reason}), so I won't touch anything in it.`);
     }
-    this.scanFolder(this.folder);
+    // Opening the folder just scanned it; scan again only if that was over 30 s ago or the folder changed.
+    const recent = this.lastScan && this.lastScan.folder === this.folder && Date.now() - this.lastScan.at < RESCAN_SKIP_MS && this.lastScan.mtime === folderMtime(this.folder);
+    const inventoryBefore = this.inventoryAt;
+    if (!recent) this.scanFolder(this.folder);
+    else this.refreshInventory();
+    // A request that names one of these asks about it now, so it is looked up fresh (not from the 5-minute
+    // inventory). Answers re-plan with the original request through the preset path, which skips this.
+    if (!preset && this.inventoryAt === inventoryBefore) this.refreshNamed(request);
     // US-01: "where did my space go?" is a question, not a cleanup. Measure and answer; change nothing.
     if (/where.*(space|storage)|what.*taking.*(space|room)|breakdown|why.*(full|no (space|room))/i.test(request)) return this.answerBreakdown();
     // Projects the request names. Only these may skip the 30-day rule, and plain code decides it, not the LLM.
@@ -286,17 +328,30 @@ class Engine {
     // US-10: a model the request names by name may go even if it was used recently.
     const lower = request.toLowerCase();
     const namedModels = this.ml.filter((x) => [x.model, x.model.split('/').pop()].some((n) => n.length >= 4 && new RegExp(`(^|[^\\w-])${n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w-])`).test(lower))).map((x) => x.model);
-    if (namedModels.length) this.ml = this.findMl(namedModels);
-    const ctx = { scan: this.snapshot, dev, caches: this.caches, findings: this.findings, profile: this.profile, named: intent.matched, intent, home: this.home, condaExports: this.condaExports, trashDir: this.trashDir, trashItems: this.trashItems, xcode: this.xcode, docker: this.docker, dockerMessage: this.dockerMessage, ml: this.ml };
+    // A named model is offered for this plan only; the cached inventory stays as found.
+    const ml = namedModels.length ? this.findMl(namedModels) : this.ml;
+    const ctx = { scan: this.snapshot, dev, caches: this.caches, findings: this.findings, profile: this.profile, named: intent.matched, intent, home: this.home, condaExports: this.condaExports, trashDir: this.trashDir, trashItems: this.trashItems, xcode: this.xcode, docker: this.docker, dockerMessage: this.dockerMessage, ml, refs: fileRefs(this.snapshot), projectMemo: this.projectMemo };
     let { plan, check, attempts } = { plan: null, check: null, attempts: [] };
     if (this.mode === 'llm' && this.snapshot.files.length > MAX_FILES_IN_PROMPT) {
       // US-22: a big folder goes to Claude in batches; each batch is planned and checked on its own, then
       // the merged plan is checked once more against the whole folder below.
-      const groups = batches(this.snapshot.files, MAX_FILES_IN_PROMPT);
-      // Speed: up to 8 parts are planned at the same time; results keep their part order.
+      const groups = batches(this.snapshot.files, MAX_FILES_IN_PROMPT, this.snapshot.duplicates);
+      // Speed: part 1 runs alone so it writes the API cache for the shared context; the rest then read it,
+      // up to 8 at a time. Results keep their part order.
       const results = new Array(groups.length);
-      let nextPart = 0;
+      let nextPart = 1;
+      // A part that fails (a timeout, an API error) is kept as a failed part, so the parts that worked, and
+      // were paid for, still make the plan; mergeBatchPlans turns the failure into a question.
       const planPart = async (n, group) => {
+        try {
+          await planOnePart(n, group);
+        } catch (err) {
+          attempts.push({ attempt: 'error', ok: false, errors: [err.message], batch: n + 1 });
+          onAttempt(attempts.at(-1));
+          results[n] = { ok: false, actions: [], questions: [], error: err.message, thrown: err };
+        }
+      };
+      const planOnePart = async (n, group) => {
         const inBatch = new Set(group.map((f) => f.path));
         const scanPart = { ...this.snapshot, files: group, duplicates: this.snapshot.duplicates.filter((g) => g.files.every((f) => inBatch.has(f))) };
         // Mac-wide items (build folders, caches, Docker, models, Xcode, the Trash) go to the first batch only,
@@ -317,7 +372,12 @@ class Engine {
           await planPart(n, groups[n]);
         }
       };
-      await Promise.all(Array.from({ length: Math.min(8, groups.length) }, worker));
+      await planPart(0, groups[0]);
+      // Part 1 couldn't reach Claude at all (bad key, no network, no credit): say that, as a single folder
+      // would, instead of starting the other parts into the same wall (review #3).
+      if (results[0].thrown) throw results[0].thrown;
+      await Promise.allSettled(Array.from({ length: Math.min(8, groups.length - 1) }, worker));
+      if (results.every((r) => r.thrown)) throw results[0].thrown;
       const merged = mergeBatchPlans(results);
       // One plan is capped at 500 actions; keep the first 500 and say so, rather than drop it all (round 3 F3).
       if (merged.actions.length > MAX_ACTIONS_PER_PLAN) {
@@ -381,7 +441,7 @@ class Engine {
       // US-30: permanent deletes start unchecked; the user opts in and confirms.
       if (a.op === 'delete_from_trash') Object.assign(a, { checked: false, note: 'Permanent: this deletes it from the Trash for good and cannot be undone.' });
       // Xcode's own build data has its own 30-day rule (US-08); its parent folder isn't a project.
-      if (a.op !== 'delete_rebuildable' || this.xcode.some((x) => x.path === a.path) || this.ml.some((x) => x.path === a.path)) continue;
+      if (a.op !== 'delete_rebuildable' || this.xcode.some((x) => x.path === a.path) || ml.some((x) => x.path === a.path)) continue;
       const days = Math.floor((Date.now() - lastChanged(path.dirname(a.path))) / 864e5);
       if (days < INACTIVE_DAYS) Object.assign(a, { checked: false, note: `${path.basename(path.dirname(a.path))} is still active (changed ${days} day${days === 1 ? '' : 's'} ago). Check it only if you're sure.` });
     }
@@ -400,7 +460,7 @@ class Engine {
       ms: Date.now() - started,
       ...countOps(plan.actions || []),
     });
-    const sizes = new Map([...this.snapshot.files.map((f) => [f.path, f.size]), ...this.dev.map((d) => [d.path, d.bytes]), ...this.xcode.map((x) => [x.path, x.bytes]), ...this.docker.map((d) => [d.path, d.bytes]), ...this.ml.map((x) => [x.path, x.bytes]), ...this.trashItems.map((t) => [t.path, t.bytes])]);
+    const sizes = new Map([...this.snapshot.files.map((f) => [f.path, f.size]), ...this.dev.map((d) => [d.path, d.bytes]), ...this.xcode.map((x) => [x.path, x.bytes]), ...this.docker.map((d) => [d.path, d.bytes]), ...ml.map((x) => [x.path, x.bytes]), ...this.trashItems.map((t) => [t.path, t.bytes])]);
     const dayAgo = Date.now() - 864e5;
     const recentlyOpened = (plan.actions || []).map((a) => a.path).filter((p) => {
       try {
@@ -449,18 +509,31 @@ class Engine {
     let plan;
     let check;
     for (let i = 1; i <= MAX_ATTEMPTS; i++) {
-      const made = await withTimeout(makePlan({ request, ...ctx, previous, apiKey: this.apiKey, client: this.llmClient || undefined, local: this.mode === 'local' }), this.planTimeoutMs);
+      const made = await withTimeout((signal) => makePlan({ request, ...ctx, previous, signal, apiKey: this.apiKey, client: this.claudeClient(), local: this.mode === 'local' }), this.planTimeoutMs);
       // Red-team F11: whatever comes back, the rest of the app only ever sees a plan-shaped object.
-      plan = made.plan && typeof made.plan === 'object' ? made.plan : { summary: '', actions: null, questions: [] };
+      const raw = made.plan && typeof made.plan === 'object' ? made.plan : { summary: '', actions: null, questions: [] };
+      // Claude's ids and relative paths become absolute paths before anything checks the plan.
+      plan = expandRefs(structuredClone(raw), ctx);
       this.matchRealNames(plan, ctx);
       check = validate(plan, ctx);
       const attempt = { attempt: i, ok: check.ok, errors: check.errors.map((e) => e.message) };
       attempts.push(attempt);
       onAttempt(attempt);
       if (check.ok) break;
-      previous = { plan, errors: check.errors };
+      previous = { plan: raw, errors: check.errors };
     }
     return { plan, check, attempts };
+  }
+
+  // One Anthropic client for this engine, made on first use (not one per call).
+  claudeClient() {
+    if (this.llmClient) return this.llmClient;
+    if (!this.apiKey || this.mode === 'local') return undefined;
+    if (!this.client || this.clientKey !== this.apiKey) {
+      this.client = makeClient(this.apiKey);
+      this.clientKey = this.apiKey;
+    }
+    return this.client;
   }
 
   // macOS names screenshots and recordings with a narrow no-break space before AM/PM ("7.54.49\u202fPM.png"),
@@ -616,7 +689,16 @@ class Engine {
       return { ok: false, errors: ['Permanently deleting from the Trash needs your confirmation first.'] };
     }
     // Re-check the exact subset the user approved, since unchecking a mkdir can break a later move.
-    const check = validate({ actions: chosen }, { scan: scan(this.folder), findings: this.findings, profile: this.profile, home: this.home, condaExports: this.condaExports, named: this.lastPlan.named, trashDir: this.trashDir, xcode: this.findXcode(), docker: this.findDocker().items, ml: this.findMl(this.lastPlan.namedModels) });
+    // Fresh git answers too: a folder that became a code project since the plan is NEVER again.
+    clearRepoCache();
+    // Docker, Xcode and the model cache are asked again only when an approved step touches them (they are
+    // re-checked at approval so something used since the plan is refused).
+    const deletes = chosen.filter((a) => a.op === 'delete_rebuildable');
+    const needsXcode = chosen.some((a) => a.op === 'remove_simulator') || deletes.some((a) => isDerivedData(path.resolve(a.path), this.home));
+    const xcodeNow = needsXcode ? this.findXcode() : [];
+    const dockerNow = chosen.some((a) => a.op === 'remove_docker') ? this.findDocker().items : [];
+    const mlNow = deletes.length ? this.findMl(this.lastPlan.namedModels) : [];
+    const check = validate({ actions: chosen }, { scan: scan(this.folder), freshHash: true, findings: this.findings, profile: this.profile, home: this.home, condaExports: this.condaExports, named: this.lastPlan.named, trashDir: this.trashDir, xcode: xcodeNow, docker: dockerNow, ml: mlNow });
     if (!check.ok) {
       this.track('run_blocked', { errors: check.errors.length });
       return { ok: false, errors: check.errors.map((e) => e.message) };
@@ -638,6 +720,9 @@ class Engine {
       ...countOps(chosen),
     });
     this.lastPlan = null;
+    // Something changed on disk: the next plan rescans everything.
+    this.inventoryAt = 0;
+    this.lastScan = null;
     // Only what actually ran counts toward what was freed (round 3 F5).
     const okIds = new Set(run.results.filter((r) => r.ok).map((r) => r.id));
     const report = this.freedReport(chosen.filter((a) => okIds.has(a.id)), check.bytesFreed, measuredFreed);
@@ -680,6 +765,8 @@ class Engine {
   // US-15: rebuild something we deleted, from the recipe the proof saved. Logged as a count, never a path.
   // The page names a deleted folder's recipe; the command that runs always comes from our own record (F1).
   rebuild(request, { run } = {}) {
+    this.inventoryAt = 0; // a rebuilt folder is back: look again next time
+    this.lastScan = null;
     const recorded = this.executor.recordedRecipe(request);
     if (!recorded) return { ok: false, message: 'I can only rebuild a folder I deleted myself, using the command I saved when I deleted it.' };
     // US-21: rebuilds are logged by category (never the path), so the pivot test can see they work.
@@ -688,15 +775,27 @@ class Engine {
   }
 
   undoAction(batchId, actionId) {
+    this.inventoryAt = 0; // files came back or were rebuilt: look again next time
+    this.lastScan = null;
     const result = this.executor.undoAction(batchId, actionId);
     this.track('undo_one', { undone: result.undone });
     return result;
   }
 
   undo() {
+    this.inventoryAt = 0; // files came back or were rebuilt: look again next time
+    this.lastScan = null;
     const result = this.executor.undoLast();
     this.track('undo', { undone: result.undone, needsRebuild: result.needsRebuild.length });
     return result;
+  }
+}
+
+function folderMtime(folder) {
+  try {
+    return fs.statSync(folder).mtimeMs;
+  } catch {
+    return null;
   }
 }
 

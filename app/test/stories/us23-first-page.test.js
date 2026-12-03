@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { tmp, write, makePdf } = require('./helpers');
+const { tmp, write, makePdf, sentUser } = require('./helpers');
 
 const onMac = { skip: process.platform !== 'darwin' && 'reads PDFs with macOS PDFKit' };
 const moveOf = (plan, name) => plan.actions.find((a) => a.op === 'move' && path.basename(a.path) === name);
@@ -145,7 +145,7 @@ test('US-23 Claude gets the course code from page 1, never the page text, and on
   const { Engine } = require('../../backend/engine');
   const plans = [];
   const client = { beta: { messages: { create: async (req) => {
-    plans.push(req.messages[0].content);
+    plans.push(sentUser(req));
     return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ summary: 's', actions: [], questions: [] }) }] };
   } } } };
   const root = schoolFolder();
@@ -156,7 +156,8 @@ test('US-23 Claude gets the course code from page 1, never the page text, and on
   assert.doesNotMatch(plans[0], /first_page_course/, 'sent before opting in');
   engine.setFirstPage(root, true);
   await engine.plan('Sort my school files by class');
-  assert.match(plans[1], /"first_page_course":"CS 2150"/);
+  // Files are rows; the course code from page 1 is the row's last cell.
+  assert.match(plans[1], /,"CS 2150"\]/);
   assert.doesNotMatch(plans[1], /Program and Data Representation/, 'page text left the Mac');
 });
 

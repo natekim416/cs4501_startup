@@ -3,8 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { tmp, makeJsProject } = require('./stories/helpers');
+const { tmp, makeJsProject, sentSystem, sentUser, sentPart } = require('./stories/helpers');
 const { makePlan, PLAN_SCHEMA } = require('../backend/planner');
 const { Engine } = require('../backend/engine');
 
@@ -42,11 +43,11 @@ test('LLM-1 the request sent to Claude lists rebuildable items and allows delete
   engine.scanFolder(root);
   const client = fakeClient([{ summary: 's', actions: [], questions: [] }]);
   await makePlan({ request: "I'm done with CS 3140", scan: engine.snapshot, dev: engine.dev, findings: [], profile: engine.profile, client });
-  const body = client.requests[0].messages[0].content;
+  const body = sentUser(client.requests[0]);
   assert.match(body, /rebuildable_items/);
   assert.match(body, /cs3140-hw1/);
   assert.ok(PLAN_SCHEMA.properties.actions.items.properties.op.enum.includes('delete_rebuildable'));
-  assert.match(client.requests[0].system, /delete_rebuildable/);
+  assert.match(sentSystem(client.requests[0]), /delete_rebuildable/);
 });
 
 test('LLM-2 Claude proposes an unprovable deletion, the validator rejects it, the reason goes back, and the corrected plan passes', async () => {
@@ -61,7 +62,7 @@ test('LLM-2 Claude proposes an unprovable deletion, the validator rejects it, th
   assert.strictEqual(plan.mode, 'llm');
   assert.deepStrictEqual(plan.attempts.map((a) => a.ok), [false, true]);
   assert.match(plan.attempts[0].errors.join(' '), /hoohacks-2026 has uncommitted changes/);
-  const retryPrompt = client.requests[1].messages[0].content;
+  const retryPrompt = sentUser(client.requests[1]);
   assert.match(retryPrompt, /FAILED validation/);
   assert.match(retryPrompt, /uncommitted changes/);
   assert.deepStrictEqual(plan.actions.map((a) => a.id), ['a1']);
@@ -107,7 +108,7 @@ test('LLM-6 only file names and metadata are sent to Claude, never file contents
   engine.scanFolder(root);
   const client = fakeClient([{ summary: 's', actions: [], questions: [] }]);
   await makePlan({ request: 'x', scan: engine.snapshot, dev: engine.dev, findings: [], profile: engine.profile, client });
-  const body = client.requests[0].messages[0].content;
+  const body = sentUser(client.requests[0]);
   assert.match(body, /secret-notes\.txt/);
   assert.doesNotMatch(body, /123-45-6789/);
 });
@@ -121,7 +122,7 @@ test('LLM-7 Claude is told each project\'s course, how long since it changed, an
   engine.scanFolder(root);
   const client = fakeClient([{ summary: 's', actions: [], questions: [] }]);
   await makePlan({ request: 'x', scan: engine.snapshot, dev: engine.dev, findings: [], profile: engine.profile, client });
-  const sent = JSON.parse(client.requests[0].messages[0].content.split('metadata only):\n')[1]);
+  const sent = sentPart(client.requests[0]);
   const hw = sent.rebuildable_items.find((i) => i.project === 'cs3140-hw1');
   assert.strictEqual(hw.course, 'CS 3140');
   assert.ok(hw.last_changed_days >= 59, String(hw.last_changed_days));
@@ -190,4 +191,419 @@ test('LLM-NAMES a macOS screenshot name (narrow no-break space before PM) still 
   const run = engine.execute(plan.planId, plan.actions.map((a) => a.id));
   assert.ok(run.ok);
   assert.ok(fs.existsSync(path.join(notes, path.basename(real))));
+});
+
+test('PERF-2 the checker reuses scan hashes, but execute re-reads both files before trashing a duplicate', () => {
+  const { validate } = require('../backend/validator');
+  const { scan } = require('../backend/scanner');
+  const { Profile } = require('../backend/profile');
+  const root = tmp();
+  const a = path.join(root, 'a.txt');
+  const b = path.join(root, 'b.txt');
+  fs.writeFileSync(a, 'same bytes');
+  fs.writeFileSync(b, 'same bytes');
+  const profile = new Profile(path.join(tmp(), 'p.json'));
+  profile.setZone(root, 'free');
+  const snapshot = scan(root);
+  // The kept copy changes after the scan, with the same size and modified time, so only a fresh read notices.
+  const st = fs.statSync(a);
+  fs.writeFileSync(a, 'diff bytes');
+  fs.utimesSync(a, st.atime, st.mtime);
+  const plan = { actions: [{ id: 't1', op: 'trash_duplicate', path: b, keep: a, dest: '', reason: 'dup' }] };
+  assert.ok(validate(plan, { scan: snapshot, findings: [], profile }).ok, 'planning trusts the scan');
+  assert.ok(!validate(plan, { scan: snapshot, findings: [], profile, freshHash: true }).ok, 'execute re-reads and refuses');
+});
+
+test('PERF-3 a second plan or answer within 5 minutes starts no Docker or xcrun process and reuses the cache list', async () => {
+  const root = tmp();
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a');
+  const calls = { docker: 0, xcrun: 0 };
+  const engine = new Engine({ dataDir: tmp(), apiKey: '', home: tmp(), trashDir: tmp(),
+    dockerRun: () => { calls.docker++; throw new Error('no docker'); },
+    xcodeRun: () => { calls.xcrun++; return ''; } });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  const first = { ...calls };
+  const caches = engine.caches;
+  await engine.plan('organize');
+  await engine.plan('organize again');
+  assert.deepStrictEqual(calls, first, 'no new Docker or xcrun calls');
+  assert.strictEqual(engine.caches, caches, 'package caches were not walked again');
+  // After 5 minutes the inventory is refreshed.
+  engine.inventoryAt -= 5 * 60 * 1000 + 1;
+  await engine.plan('organize');
+  assert.ok(calls.docker > first.docker, 'refreshed after 5 minutes');
+});
+
+test('PERF-4 ids and relative paths from Claude become absolute before checking; ".." is left for the checker to refuse', () => {
+  const { expandRefs } = require('../backend/planner');
+  const root = '/r';
+  const scan = { root, files: [{ path: '/r/a.pdf' }, { path: '/r/b.pdf' }], dirs: [], duplicates: [] };
+  const plan = { actions: [
+    { id: '1', op: 'mkdir', path: 'School/CS2150', dest: '', keep: '' },
+    { id: '2', op: 'move', path: 'f0', dest: 'School/CS2150', keep: '' },
+    { id: '3', op: 'trash_duplicate', path: 'f1', dest: '', keep: 'f0' },
+    { id: '4', op: 'move', path: 'f1', dest: '../outside', keep: '' },
+    { id: '5', op: 'remove_docker', path: 'docker:build-cache', dest: '', keep: '' },
+    { id: '6', op: 'delete_from_trash', path: '/Users/x/.Trash/old.mov', dest: '', keep: '' },
+  ], questions: [{ text: 'q', options: ['Yes'], if_chosen: [{ option: 'Yes', actions: [{ id: '7', op: 'move', path: 'f1', dest: 'Old', keep: '' }] }] }] };
+  expandRefs(plan, { scan });
+  const [mk, mv, dup, out, dock, tr] = plan.actions;
+  assert.strictEqual(mk.path, '/r/School/CS2150');
+  assert.deepStrictEqual([mv.path, mv.dest], ['/r/a.pdf', '/r/School/CS2150']);
+  assert.deepStrictEqual([dup.path, dup.keep], ['/r/b.pdf', '/r/a.pdf']);
+  assert.strictEqual(out.dest, '../outside', 'left as written, so the checker rejects it');
+  assert.strictEqual(dock.path, 'docker:build-cache');
+  assert.strictEqual(tr.path, '/Users/x/.Trash/old.mov');
+  assert.deepStrictEqual([plan.questions[0].if_chosen[0].actions[0].path, plan.questions[0].if_chosen[0].actions[0].dest], ['/r/b.pdf', '/r/Old']);
+});
+
+test('PERF-4 a duplicate group is never split across parts', () => {
+  const { batches } = require('../backend/planner');
+  const files = Array.from({ length: 10 }, (_, i) => ({ path: `/r/f${i}` }));
+  const parts = batches(files, 4, [{ files: ['/r/f3', '/r/f4', '/r/f9'] }]);
+  const partOf = (p) => parts.findIndex((b) => b.some((f) => f.path === p));
+  assert.strictEqual(partOf('/r/f3'), partOf('/r/f9'));
+  assert.strictEqual(partOf('/r/f4'), partOf('/r/f9'));
+  assert.strictEqual(new Set(parts.flat().map((f) => f.path)).size, 10, 'every file once');
+});
+
+test('PERF-4 the cached prefix (system prompt and folder context) is byte-identical across parts, and part 1 goes first', async () => {
+  const root = tmp();
+  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  const order = [];
+  const client = { requests: [], beta: { messages: { create: async (req) => {
+    client.requests.push(req);
+    order.push('start');
+    await new Promise((r) => setTimeout(r, 5));
+    order.push('end');
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ summary: 's', actions: [], questions: [] }) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  await engine.plan('organize');
+  assert.ok(client.requests.length >= 3);
+  const prefix = (r) => JSON.stringify([r.system, r.messages[0].content[0]]);
+  assert.ok(client.requests.every((r) => prefix(r) === prefix(client.requests[0])));
+  assert.ok(client.requests[0].system[0].cache_control && client.requests[0].messages[0].content[0].cache_control);
+  assert.deepStrictEqual(order.slice(0, 2), ['start', 'end'], 'part 1 finishes before the others start');
+});
+
+test('PERF-5 one part timing out keeps the other parts, and the timed-out request is aborted', async () => {
+  const { sentPart } = require('./stories/helpers');
+  const root = tmp();
+  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  let call = 0;
+  let hungSignal = null;
+  const client = { beta: { messages: { create: async (req, options) => {
+    call += 1;
+    if (call === 2) {
+      hungSignal = options.signal;
+      return new Promise(() => {}); // never answers
+    }
+    const first = sentPart(req).files[0][1];
+    const plan = { summary: 's', questions: [], actions: [{ id: 'a1', op: 'mkdir', path: `Part-${first}`, dest: '', keep: '', reason: 'folder' }] };
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp(), planTimeoutMs: 200 });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  const plan = await engine.plan('organize');
+  assert.strictEqual(plan.actions.length, 2, 'the two parts that answered are kept');
+  assert.ok(plan.questions.some((q) => /part 2/.test(q.text)), 'the lost part becomes a question');
+  assert.ok(hungSignal && hungSignal.aborted, 'the timed-out request was aborted');
+});
+
+test('PERF-6 ClamAV runs once per scan over a file list, not once per file, and its hits become findings', () => {
+  const { scanFiles } = require('../backend/malware');
+  const root = tmp();
+  const files = Array.from({ length: 30 }, (_, i) => {
+    const p = path.join(root, `doc${i}.txt`);
+    fs.writeFileSync(p, `file ${i}`);
+    const st = fs.statSync(p);
+    return { path: p, size: st.size, modified: st.mtime.toISOString(), isBundle: false };
+  });
+  const calls = [];
+  const exec = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === '--version') {
+      if (cmd === 'clamdscan') throw new Error('not installed');
+      return 'ClamAV 1.4';
+    }
+    const list = args.find((a) => a.startsWith('--file-list=')).slice('--file-list='.length);
+    assert.strictEqual(fs.readFileSync(list, 'utf8').trim().split('\n').length, 30);
+    const err = new Error('found');
+    err.status = 1;
+    err.stdout = `${files[7].path}: Win.Test.Fake-1 FOUND\n`;
+    throw err;
+  };
+  const res = scanFiles(files, { exec });
+  const scans = calls.filter((c) => c[1] !== '--version');
+  assert.strictEqual(scans.length, 1, 'one ClamAV run for 30 files');
+  assert.strictEqual(scans[0][0], 'clamscan', 'falls back to clamscan when clamdscan is missing');
+  assert.strictEqual(res.engine, 'ClamAV + built-in checks');
+  assert.deepStrictEqual(res.findings.map((f) => path.basename(f.path)), ['doc7.txt']);
+  assert.match(res.findings[0].evidence.join(' '), /ClamAV: Win\.Test\.Fake-1/);
+});
+
+// ---- Review follow-ups: tests that fail if a safety mechanism behind the speed work is removed ----
+
+const stubPlans = (...plans) => ({ requests: [], beta: { messages: { create: async function (req) {
+  this.requests = this.requests || [];
+  const next = plans.shift() || { summary: 's', actions: [], questions: [] };
+  if (next instanceof Error) throw next;
+  return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(next) }] };
+} } } });
+
+test('REVIEW-6a execute() re-reads both files: a kept copy changed after the plan (same size and time) is refused', async () => {
+  const root = tmp();
+  const a = path.join(root, 'a.txt');
+  const b = path.join(root, 'b.txt');
+  fs.writeFileSync(a, 'same bytes');
+  fs.writeFileSync(b, 'same bytes');
+  const client = stubPlans({ summary: 's', questions: [], actions: [{ id: 't1', op: 'trash_duplicate', path: b, keep: a, dest: '', reason: 'dup' }] });
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  const plan = await engine.plan('remove duplicates');
+  assert.deepStrictEqual(plan.actions.map((x) => x.id), ['t1']);
+  const st = fs.statSync(a);
+  fs.writeFileSync(a, 'diff bytes');
+  fs.utimesSync(a, st.atime, st.mtime);
+  const run = engine.execute(plan.planId, ['t1']);
+  assert.strictEqual(run.ok, false, 'not duplicates any more');
+  assert.ok(fs.existsSync(b), 'nothing was trashed');
+});
+
+test('REVIEW-6b a folder that becomes a git project after the plan is NEVER at execute', async () => {
+  const { git } = require('./stories/helpers');
+  const root = tmp();
+  const proj = path.join(root, 'proj');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(proj, 'notes.txt'), 'n');
+  const client = stubPlans({ summary: 's', questions: [], actions: [
+    { id: 'm1', op: 'mkdir', path: 'Notes', dest: '', keep: '', reason: 'folder' },
+    { id: 'a1', op: 'move', path: path.join(proj, 'notes.txt'), dest: 'Notes', keep: '', reason: 'note' },
+  ] });
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  const plan = await engine.plan('organize');
+  assert.ok(plan.actions.some((x) => x.id === 'a1'), 'planned while proj was a plain folder');
+  git(proj, 'init');
+  const run = engine.execute(plan.planId, plan.actions.map((x) => x.id));
+  assert.strictEqual(run.ok, false);
+  assert.ok(fs.existsSync(path.join(proj, 'notes.txt')), 'nothing moved out of the new project');
+});
+
+test('REVIEW-5 a dotfiles git repo in ~ never makes the rest of ~ a code project, even after ~ itself was checked', () => {
+  const { Profile } = require('../backend/profile');
+  const home = os.homedir(); // the throwaway home from test/setup.js
+  fs.mkdirSync(path.join(home, '.git'), { recursive: true });
+  try {
+    const profile = new Profile(path.join(tmp(), 'p.json'));
+    profile.setZone(path.join(home, 'Downloads'), 'free');
+    profile.zoneFor(home); // caches the answer for ~ itself
+    assert.strictEqual(profile.zoneFor(path.join(home, 'Downloads', 'stuff', 'a.pdf')), 'free');
+  } finally {
+    fs.rmSync(path.join(home, '.git'), { recursive: true, force: true });
+  }
+});
+
+test('REVIEW-1 a ClamAV run that errors on one file still reports the others, and is not remembered as clean', () => {
+  const { scanFiles } = require('../backend/malware');
+  const root = tmp();
+  const files = ['ok.txt', 'evil.txt', 'gone.txt'].map((n) => {
+    const p = path.join(root, n);
+    fs.writeFileSync(p, n);
+    const st = fs.statSync(p);
+    return { path: p, size: st.size, modified: st.mtime.toISOString(), isBundle: false };
+  });
+  let runs = 0;
+  const exec = (cmd, args) => {
+    if (args[0] === '--version') {
+      if (cmd === 'clamdscan') throw new Error('missing');
+      return 'ClamAV';
+    }
+    runs += 1;
+    const err = new Error('errors');
+    err.status = 2;
+    err.stdout = `${files[1].path}: Win.Trojan.Fake-1 FOUND\n`;
+    throw err;
+  };
+  const first = scanFiles(files, { exec });
+  assert.deepStrictEqual(first.findings.map((f) => path.basename(f.path)), ['evil.txt']);
+  assert.match(first.engine, /could not be read/);
+  scanFiles(files, { exec });
+  assert.strictEqual(runs, 2, 'files from a failed run are scanned again next time');
+});
+
+test('REVIEW-2 a file name with a newline is scanned on its own, not split across the list file', () => {
+  const { scanFiles } = require('../backend/malware');
+  const root = tmp();
+  const names = ['plain.pdf', 'invoice.pdf\n.exe'];
+  const files = names.map((n) => {
+    const p = path.join(root, n);
+    fs.writeFileSync(p, 'x');
+    const st = fs.statSync(p);
+    return { path: p, size: st.size, modified: st.mtime.toISOString(), isBundle: false };
+  });
+  const calls = [];
+  const exec = (cmd, args) => {
+    if (args[0] === '--version') {
+      if (cmd === 'clamdscan') throw new Error('missing');
+      return 'ClamAV';
+    }
+    calls.push(args);
+    const list = args.find((a) => a.startsWith('--file-list='));
+    if (list) assert.deepStrictEqual(fs.readFileSync(list.slice(12), 'utf8').trim().split('\n'), [files[0].path]);
+    return '';
+  };
+  const res = scanFiles(files, { exec });
+  assert.strictEqual(calls.length, 2);
+  assert.ok(calls.some((a) => a.at(-1) === files[1].path), 'the odd name went as its own argument');
+  assert.strictEqual(res.engine, 'ClamAV + built-in checks');
+});
+
+test('REVIEW-3 if Claude can\'t be reached for part 1 of a big folder, the real error shows and no other part starts', async () => {
+  const root = tmp();
+  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  let calls = 0;
+  const client = { beta: { messages: { create: async () => {
+    calls += 1;
+    throw Object.assign(new Error('invalid x-api-key'), { status: 401 });
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  await assert.rejects(engine.plan('organize'), /didn't accept the API key/);
+  assert.strictEqual(calls, 1);
+});
+
+test('REVIEW-9 a folder named like a file id stays a folder name', () => {
+  const { expandRefs } = require('../backend/planner');
+  const scan = { root: '/r', files: [{ path: '/r/a.pdf' }], dirs: [], duplicates: [] };
+  const plan = { actions: [
+    { id: '1', op: 'mkdir', path: 'f0', dest: '', keep: '' },
+    { id: '2', op: 'move', path: 'f0', dest: 'f0', keep: '' },
+  ], questions: [] };
+  expandRefs(plan, { scan });
+  assert.strictEqual(plan.actions[0].path, '/r/f0');
+  assert.deepStrictEqual([plan.actions[1].path, plan.actions[1].dest], ['/r/a.pdf', '/r/f0']);
+});
+
+test('REVIEW-6c a small duplicate\'s hash (head hash reused) equals the full-file hash', () => {
+  const { scan, hashFile } = require('../backend/scanner');
+  const root = tmp();
+  const body = 'z'.repeat(65536); // exactly 64 KB: the head hash is the whole file
+  fs.writeFileSync(path.join(root, 'a.bin'), body);
+  fs.writeFileSync(path.join(root, 'b.bin'), body);
+  const s = scan(root);
+  assert.strictEqual(s.duplicates.length, 1);
+  assert.strictEqual(s.duplicates[0].sha256, hashFile(path.join(root, 'a.bin')));
+});
+
+test('REVIEW-6d plan() reuses a scan from under 30 s ago only while the folder is unchanged; naming Xcode asks Xcode again', async () => {
+  const root = tmp();
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a');
+  let xcrun = 0;
+  const engine = new Engine({ dataDir: tmp(), apiKey: '', home: tmp(), trashDir: tmp(), dockerRun: () => { throw new Error('no docker'); }, xcodeRun: () => { xcrun += 1; return ''; } });
+  engine.profile.setZone(root, 'free');
+  engine.openFolder(root);
+  const scanned = engine.snapshot;
+  await engine.plan('organize');
+  assert.strictEqual(engine.snapshot, scanned, 'reused');
+  fs.writeFileSync(path.join(root, 'new.txt'), 'n');
+  fs.utimesSync(root, new Date(), new Date(Date.now() + 2000));
+  await engine.plan('organize');
+  assert.notStrictEqual(engine.snapshot, scanned, 'rescanned after the folder changed');
+  assert.ok(engine.snapshot.files.some((f) => f.name === 'new.txt'));
+  const before = xcrun;
+  await engine.plan('clean up Xcode');
+  assert.ok(xcrun > before, 'a request naming Xcode looks it up again');
+});
+
+// Fake clamdscan/clamscan as real shell scripts, run through the real execFileSync (so output is a Buffer,
+// exactly as with ClamAV itself). Each script's body is given per test.
+function fakeClam(scripts) {
+  const { execFileSync } = require('child_process');
+  const bin = tmp();
+  for (const [name, body] of Object.entries(scripts)) {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  }
+  const ran = [];
+  const exec = (cmd, args, opts) => {
+    if (!scripts[cmd]) throw Object.assign(new Error('not installed'), { status: 127 });
+    if (args[0] !== '--version') ran.push(cmd);
+    return execFileSync(path.join(bin, cmd), args, opts);
+  };
+  return { exec, ran };
+}
+const fileInfo = (p) => {
+  const st = fs.statSync(p);
+  return { path: p, size: st.size, modified: st.mtime.toISOString(), isBundle: false };
+};
+
+test('REVIEW-N1 clamdscan with no daemon (exit 2, nothing on stdout) falls back to clamscan, which finds the hit', () => {
+  const { scanFiles } = require('../backend/malware');
+  const root = tmp();
+  const evil = path.join(root, 'evil.txt');
+  fs.writeFileSync(evil, 'x');
+  const { exec, ran } = fakeClam({
+    clamdscan: '[ "$1" = "--version" ] && exit 0\necho "ERROR: Could not connect to clamd" >&2\nexit 2',
+    clamscan: `[ "$1" = "--version" ] && exit 0\necho "${evil}: Win.Test.Fake-1 FOUND"\nexit 1`,
+  });
+  const res = scanFiles([fileInfo(evil)], { exec });
+  assert.deepStrictEqual(ran, ['clamdscan', 'clamscan']);
+  assert.strictEqual(res.findings.length, 1);
+  assert.strictEqual(res.engine, 'ClamAV + built-in checks');
+});
+
+test('REVIEW-N2 a hit on a file whose name contains a newline is reported (the output line is split, the hit is not lost)', () => {
+  const { scanFiles } = require('../backend/malware');
+  const root = tmp();
+  const odd = path.join(root, 'invoice.pdf\nx.bin');
+  fs.writeFileSync(odd, 'x');
+  const { exec } = fakeClam({
+    clamscan: '[ "$1" = "--version" ] && exit 0\nfor last; do :; done\nprintf "%s: Win.Test.Fake-1 FOUND\\n" "$last"\nexit 1',
+  });
+  const res = scanFiles([fileInfo(odd)], { exec });
+  assert.strictEqual(res.findings.length, 1, 'the infected odd-named file is reported');
+  assert.match(res.findings[0].evidence.join(' '), /Win\.Test\.Fake-1/);
+});
+
+test('REVIEW-N3 after a run where ClamAV names one unreadable file, only that file is scanned again next time', () => {
+  const { scanFiles } = require('../backend/malware');
+  const root = tmp();
+  const files = ['a.txt', 'b.txt', 'locked.txt'].map((n) => {
+    const p = path.join(root, n);
+    fs.writeFileSync(p, n);
+    return fileInfo(p);
+  });
+  const locked = files[2].path;
+  const { exec } = fakeClam({
+    clamscan: `[ "$1" = "--version" ] && exit 0\nfor a; do case "$a" in --file-list=*) cp "\${a#--file-list=}" "${root}/last-list";; esac; done\necho "${locked}: Access denied. ERROR"\nexit 2`,
+  });
+  const first = scanFiles(files, { exec });
+  assert.match(first.engine, /could not be read/);
+  scanFiles(files, { exec });
+  assert.deepStrictEqual(fs.readFileSync(path.join(root, 'last-list'), 'utf8').trim().split('\n'), [locked]);
+});
+
+test('REVIEW-F1 a broken ClamAV caches nothing as checked, even with an odd-named file; once fixed, every file is scanned', () => {
+  const { scanFiles } = require('../backend/malware');
+  const root = tmp();
+  const evil = path.join(root, 'evil.txt');
+  fs.writeFileSync(evil, 'x');
+  const odd = path.join(root, 'odd\nname.txt');
+  fs.writeFileSync(odd, 'y');
+  const files = [fileInfo(evil), fileInfo(odd)];
+  const broken = fakeClam({ clamscan: '[ "$1" = "--version" ] && exit 0\necho "LibClamAV Error: no signatures" >&2\nexit 2' });
+  const first = scanFiles(files, { exec: broken.exec });
+  assert.strictEqual(first.findings.length, 0);
+  assert.match(first.engine, /could not be read/);
+  const fixed = fakeClam({ clamscan: `[ "$1" = "--version" ] && exit 0\ncase "$*" in *--file-list=*) echo "${evil}: Win.Test.Fake-1 FOUND"; exit 1;; esac\nexit 0` });
+  const second = scanFiles(files, { exec: fixed.exec });
+  assert.deepStrictEqual(second.findings.map((f) => path.basename(f.path)), ['evil.txt'], 'evil.txt was scanned again and found');
 });

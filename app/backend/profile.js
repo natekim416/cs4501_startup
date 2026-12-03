@@ -43,6 +43,7 @@ class Profile {
   }
 
   save() {
+    this.zoneCache = null;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
   }
@@ -61,17 +62,33 @@ class Profile {
     const repo = !ignoreRepos && gitRepoRoot(resolved);
     if (repo) return { zone: 'never', reason: `inside the code project ${repo}` };
     let worst = null;
+    const zoneRoots = this.zoneRoots();
     for (const p of new Set([resolved, realPath(resolved)])) {
       let best = null;
-      for (const z of this.data.zones) {
+      const fp = fold(p);
+      for (const z of zoneRoots) {
         // A zone matches by its path as saved or where it really leads (on macOS /var is /private/var).
-        const root = [path.resolve(z.path), realPath(z.path)].find((r) => within(p, r));
+        const i = z.folded.findIndex((r) => fp === r || fp.startsWith(r + path.sep));
+        const root = i >= 0 ? z.roots[i] : null;
         if (root && (!best || root.length > best.root.length)) best = { root, zone: z.zone };
       }
       const info = best ? { zone: best.zone, reason: `zone set for ${best.root}` } : { zone: 'ask', reason: 'no zone set, so I ask first' };
       if (!worst || ZONES.indexOf(info.zone) > ZONES.indexOf(worst.zone)) worst = info;
     }
     return worst;
+  }
+
+  // Each zone's path as saved and where it really leads, worked out once (two realpath calls per zone per
+  // lookup made zoneInfo slow in loops). Rebuilt whenever the zone list changes in any way.
+  zoneRoots() {
+    const key = JSON.stringify(this.data.zones);
+    if (!this.zoneCache || this.zoneCache.key !== key) {
+      this.zoneCache = { key, roots: this.data.zones.map((z) => {
+        const roots = [path.resolve(z.path), realPath(z.path)];
+        return { zone: z.zone, roots, folded: roots.map(fold) };
+      }) };
+    }
+    return this.zoneCache.roots;
   }
 
   // Used by the "This folder" buttons: adds a zone for a folder, or replaces the one it has.
@@ -192,14 +209,37 @@ function globMatch(pattern, name) {
 
 // Returns the repo folder if target is inside a code project. A repo at the home folder
 // or above (e.g. a dotfiles repo in ~) isn't a code project, so it doesn't count.
+// Speed: each folder's answer is remembered briefly (the engine clears it at every scan, and it expires after
+// 30 s anyway), and every folder walked through on the way up gets the same answer.
+const repoCache = new Map();
+let repoCacheAt = 0;
+function clearRepoCache() {
+  repoCache.clear();
+  repoCacheAt = Date.now();
+}
+
 function gitRepoRoot(target) {
+  if (Date.now() - repoCacheAt > 30000) clearRepoCache();
+  if (repoCache.has(target)) return repoCache.get(target);
   const home = path.resolve(os.homedir());
   const inHome = target.startsWith(home + path.sep);
+  const walked = [];
+  let found = null;
   for (let dir = target; dir !== path.dirname(dir); dir = path.dirname(dir)) {
-    if (inHome && dir === home) return null;
-    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    // The home check comes first: a dotfiles repo in ~ isn't a code project for paths inside ~ (review #5).
+    if (inHome && dir === home) break;
+    if (repoCache.has(dir)) {
+      found = repoCache.get(dir);
+      break;
+    }
+    walked.push(dir);
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      found = dir;
+      break;
+    }
   }
-  return null;
+  for (const dir of walked) repoCache.set(dir, found);
+  return found;
 }
 
 // Where a path really leads, following links. For a folder that doesn't exist yet, the nearest
@@ -208,19 +248,21 @@ function realPath(target) {
   const resolved = path.resolve(target);
   for (let dir = resolved; ; dir = path.dirname(dir)) {
     try {
-      return path.join(fs.realpathSync(dir), path.relative(dir, resolved));
+      return path.join(fs.realpathSync.native(dir), path.relative(dir, resolved));
     } catch {
       if (dir === path.dirname(dir)) return resolved;
     }
   }
 }
 
-// True if p is root or inside it. APFS on macOS ignores letter case by default, so compare that way there.
+// APFS on macOS ignores letter case by default, so paths are compared that way there.
+const fold = process.platform === 'darwin' ? (s) => s.toLowerCase() : (s) => s;
+
+// True if p is root or inside it.
 function within(p, root) {
-  const fold = process.platform === 'darwin' ? (s) => s.toLowerCase() : (s) => s;
   const a = fold(p);
   const b = fold(root);
   return a === b || a.startsWith(b + path.sep);
 }
 
-module.exports = { Profile, DEFAULT_PROFILE, protectName, realPath, within };
+module.exports = { Profile, DEFAULT_PROFILE, protectName, realPath, within, clearRepoCache };
