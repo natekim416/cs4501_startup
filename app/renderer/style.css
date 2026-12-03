@@ -139,9 +139,11 @@ button { font: inherit; cursor: pointer; }
 .btn-primary { background: var(--mint); }
 .btn-pink { background: var(--pink); }
 .btn:disabled { opacity: 0.5; cursor: default; }
-/* US-23: PDF PAGE 1 sits under SELECT FOLDER and turns mint when on. */
-#firstpage-btn { margin-top: 8px; }
-#firstpage-btn.on { background: var(--mint); }
+/* US-23: a small mode switch, like the zone chips; the chosen mode is filled in. */
+.pdf-mode { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; flex-wrap: wrap; }
+.pdf-mode-label { font-family: var(--pixel); font-size: 8px; color: var(--muted); margin-right: 2px; }
+.pdf-chip { font-family: var(--pixel); font-size: 8px; padding: 5px 7px; border: 2px solid var(--muted); background: transparent; color: var(--muted); cursor: pointer; }
+.pdf-chip.on { background: var(--mint); border-color: var(--mint); color: var(--ink); }
 .card .btn { box-shadow: 4px 4px 0 var(--ink); }
 
 /* ---------- Composer ---------- */
@@ -168,6 +170,14 @@ button { font: inherit; cursor: pointer; }
 .panel h2 { font-family: var(--pixel); font-size: 11px; color: var(--mint); margin: 0 0 10px; }
 .path { font-size: 19px; word-break: break-all; margin: 0 0 10px; }
 .muted { color: var(--muted); font-size: 19px; margin: 6px 0; }
+/* Folder to clean + where sorted files go: one linked pair, numbered in the order you set them. */
+.pair { border-color: var(--mint); display: flex; flex-direction: column; gap: 0; }
+.pair-box { padding: 2px 0; }
+.pair h2 { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.pair .step { display: inline-grid; place-items: center; width: 22px; height: 22px; background: var(--mint); color: var(--ink); font-size: 11px; }
+.pair .hint { color: var(--paper); font-size: 19px; margin: 0 0 8px; line-height: 1.1; }
+.pair-arrow { margin: 10px -12px; padding: 6px 12px; border-top: 2px dashed var(--ink-3); border-bottom: 2px dashed var(--ink-3);
+  color: var(--gold); font-family: var(--pixel); font-size: 9px; text-align: center; line-height: 1.6; }
 .zones, .memory, .log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 18px; }
 .zones li { display: flex; flex-direction: column; align-items: stretch; word-break: break-all; }
 /* FEAT-01: each zone is a button that opens a picker under it. */
@@ -192,6 +202,8 @@ button { font: inherit; cursor: pointer; }
 .zone-add { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .zone-btn { font-family: var(--pixel); font-size: 8px; padding: 6px; border: 2px solid var(--paper); color: var(--ink); }
 .memory li { display: flex; justify-content: space-between; gap: 8px; }
+/* Long remembered answers show one line; hover shows the whole thing. */
+.memory li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .memory li.kept span { color: var(--mint); }
 .memory button { background: none; border: none; color: var(--pink); font-family: var(--pixel); font-size: 10px; }
 .log li.pass { color: var(--mint); }

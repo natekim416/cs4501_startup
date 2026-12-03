@@ -20,7 +20,7 @@
     <div class="hud-stat"><span class="label">MODE</span><span id="mode" class="mode">--</span></div>
     <button id="local-btn" class="btn tour-btn">LOCAL: OFF</button>
     <button id="gopro-btn" class="btn tour-btn">GO PRO</button>
-    <button id="tour-btn" class="btn btn-pink tour-btn">▶ DEMO</button>
+    <button id="tour-btn" class="btn btn-pink tour-btn" title="A guided tour of every feature, on a practice folder">▶ TOUR</button>
   </header>
 
   <main class="layout">
@@ -41,12 +41,27 @@
     </section>
 
     <aside class="side">
-      <div class="panel">
-        <h2>FOLDER</h2>
-        <p id="folder-path" class="path">No folder selected</p>
-        <button id="pick" class="btn">SELECT FOLDER</button>
-        <button id="firstpage-btn" class="btn" hidden title="Let me read page 1 of PDFs in this folder, on this Mac, to find course codes">PDF PAGE 1: OFF</button>
-        <p id="folder-stats" class="muted"></p>
+      <!-- The two folders that decide where I work: what I clean, and where anything I sort may go. -->
+      <div class="panel pair">
+        <div class="pair-box">
+          <h2><span class="step">1</span> FOLDER TO CLEAN</h2>
+          <p class="hint">I scan this folder and only plan changes inside it.</p>
+          <p id="folder-path" class="path">No folder chosen yet</p>
+          <button id="pick" class="btn">CHOOSE FOLDER TO CLEAN</button>
+          <div id="firstpage-mode" class="pdf-mode" hidden>
+            <span class="pdf-mode-label">SORT PDFS BY</span>
+            <button class="pdf-chip" data-on="false" title="When sorting by class, use PDF file names only">NAME</button>
+            <button class="pdf-chip" data-on="true" title="If a PDF's name doesn't say the class, also read its first page on this Mac to find a code like CS 2150. Nothing is sent.">NAME + PAGE 1</button>
+          </div>
+          <p id="folder-stats" class="muted"></p>
+        </div>
+        <div class="pair-arrow" aria-hidden="true">▼ files I sort can only go to ▼</div>
+        <div class="pair-box">
+          <h2><span class="step">2</span> WHERE SORTED FILES GO</h2>
+          <p class="hint">When I organize, files may only move into this folder. A plan that puts them anywhere else is blocked.</p>
+          <p id="target" class="path">Same as folder 1</p>
+          <button id="pick-target" class="btn">CHANGE DESTINATION</button>
+        </div>
       </div>
 
       <div class="panel">
@@ -58,13 +73,6 @@
           <button class="zone-btn ask" data-zone="ask">ASK</button>
           <button class="zone-btn never" data-zone="never">NEVER</button>
         </div>
-      </div>
-
-      <div class="panel">
-        <h2>TARGET PLAN</h2>
-        <p class="muted">Organized files may only go here:</p>
-        <p id="target" class="path">Inside the selected folder</p>
-        <button id="pick-target" class="btn">CHANGE</button>
       </div>
 
       <div class="panel">

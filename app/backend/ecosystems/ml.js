@@ -22,25 +22,6 @@ function list(dir) {
   }
 }
 
-// The newest time anything inside was read or written, without following symlinks (the hub links blobs).
-// Reading counts as use, so a model loaded yesterday isn't "unused" because its files are old (round 3 F9).
-function lastUsed(dir) {
-  let newest = 0;
-  const stack = [dir];
-  while (stack.length) {
-    const p = stack.pop();
-    let st;
-    try {
-      st = fs.lstatSync(p);
-    } catch {
-      continue;
-    }
-    newest = Math.max(newest, st.mtimeMs, st.isFile() ? st.atimeMs : 0);
-    if (st.isDirectory()) for (const e of list(p)) stack.push(path.join(p, e));
-  }
-  return newest;
-}
-
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
 
 function mlItems({ home = os.homedir(), now = Date.now(), named = [] } = {}) {
@@ -50,8 +31,11 @@ function mlItems({ home = os.homedir(), now = Date.now(), named = [] } = {}) {
     .map((name) => {
       const dir = path.join(hubDir(home), name);
       const model = name.slice('models--'.length).replace('--', '/');
-      const bytes = measureFreeable(dir);
-      const used = lastUsed(dir);
+      // One walk for both the size and the newest read/write time (reading counts as use, round 3 F9).
+      let used = 0;
+      const bytes = measureFreeable(dir, (st) => {
+        used = Math.max(used, st.mtimeMs, st.isFile() ? st.atimeMs : 0);
+      });
       const days = Math.floor((now - used) / DAY);
       const isNamed = wanted.some((n) => n === model.toLowerCase() || n === model.split('/').pop().toLowerCase());
       const minutes = Math.max(1, Math.ceil(bytes / BYTES_PER_MINUTE));

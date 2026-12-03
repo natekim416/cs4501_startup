@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { tmp, write, makeJsProject } = require('./helpers');
+const { tmp, write, makeJsProject, sentSystem, sentUser } = require('./helpers');
 const { Engine } = require('../../backend/engine');
 const { scan } = require('../../backend/scanner');
 const { validate } = require('../../backend/validator');
@@ -131,8 +131,8 @@ test("US-04 Claude can't get around it: a protected project it proposes is rejec
   assert.ok(!touches(plan, 'capstone-team7'));
   assert.ok(touches(plan, 'cs3140-hw1'));
   assert.match(plan.attempts[0].errors.join('\n'), /capstone-team7 is protected/);
-  assert.match(client.requests[0].messages[0].content, /protected_projects/);
-  assert.match(client.requests[0].system, /protected_projects/, 'the rules tell Claude what the list means');
+  assert.match(sentUser(client.requests[0]), /protected_projects/);
+  assert.match(sentSystem(client.requests[0]), /protected_projects/, 'the rules tell Claude what the list means');
 });
 
 // Added after the code (no red phase). Each was checked to fail with the code it covers taken out.

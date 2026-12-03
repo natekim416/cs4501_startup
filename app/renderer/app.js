@@ -83,13 +83,13 @@ function renderProfile(profile) {
       .map(zoneItem),
   );
   const target = profile.targetPlan.destRoots[0];
-  $('#target').textContent = target ? short(target) : 'Inside the selected folder';
+  $('#target').textContent = target ? short(target) : 'Same as folder 1';
   // US-04: protected projects come first; X stops protecting one, so it can appear in plans again.
   const kept = (profile.protected || []).map((p) =>
     el('li', { class: 'kept' }, el('span', {}, `Always keep: ${p}`), el('button', { title: 'Stop protecting', onclick: async () => renderProfile(await api.unprotect(p)) }, 'X')),
   );
   const learned = profile.preferences.map((p) =>
-    el('li', {}, el('span', {}, p), el('button', { title: 'Forget', onclick: async () => renderProfile(await api.forget(p)) }, 'X')),
+    el('li', {}, el('span', { title: p }, p), el('button', { title: 'Forget', onclick: async () => renderProfile(await api.forget(p)) }, 'X')),
   );
   $('#memory').replaceChildren(...(kept.length || learned.length ? [...kept, ...learned] : [el('li', { class: 'muted' }, 'Nothing learned yet.')]));
 }
@@ -265,7 +265,7 @@ async function useFolder(folder) {
   if (info.duplicateGroups) text += `\nFound ${info.duplicateGroups} ${info.duplicateGroups === 1 ? 'set' : 'sets'} of duplicates wasting ${formatBytes(info.duplicateBytes)}.`;
   if (info.findings.length) text += `\n${info.findings.length} file(s) look suspicious: ${info.findings.map((f) => f.name).join(', ')}.`;
   if (info.zone === 'never') text += `\nHeads up: this folder is in a NEVER zone (${info.zoneReason}), so I won't touch it.`;
-  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (PDF PAGE 1 is on here).`;
+  if (info.firstPagesRead) text += `\nRead page 1 of ${info.firstPagesRead} PDF${info.firstPagesRead === 1 ? '' : 's'} to find course codes (PDFs here are sorted by NAME + PAGE 1).`;
   text += '\nWhat should I do?';
   botSay(text);
   // US-17: once per semester, offer a sweep of class projects. Accepting it is an ordinary request.
@@ -291,7 +291,7 @@ const isBusy = () => document.body.classList.contains('busy');
 async function sendRequest(text) {
   if (isBusy()) return;
   if (!state.folder) {
-    botSay('Pick a folder first with SELECT FOLDER on the right.');
+    botSay('Pick a folder first: CHOOSE FOLDER TO CLEAN on the right.');
     return;
   }
   userSay(text);
@@ -413,6 +413,13 @@ function askQuestion(q) {
           if (isBusy()) return;
           options.querySelectorAll('button').forEach((b) => (b.disabled = true));
           userSay(choice);
+          // A notice about the plan above ("it has the first 500 changes", "part 3 was left out"): OK just
+          // acknowledges it, and the plan stays ready to approve.
+          if (choice === 'OK' && q.info) {
+            if (!state.currentCard) return botSay('That plan is out of date. Ask me again for a fresh one.');
+            state.currentCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return botSay('Okay. The plan above is ready: press APPROVE when you want to run it.');
+          }
           if (choice === 'Cancel' || choice === 'OK') {
             retirePlans();
             return botSay('Okay, nothing changed.');
@@ -574,18 +581,19 @@ $('#local-btn').addEventListener('click', async () => {
   if (res.notice) botSay(res.notice);
 });
 
-// US-23: PDF PAGE 1 lets the app read page 1 of PDFs in the selected folder to find course codes. Off until turned on.
+// US-23: a small mode switch, SORT PDFS BY NAME or NAME + PAGE 1, per folder. NAME until the student picks page 1.
 function renderFirstPage() {
-  const b = $('#firstpage-btn');
-  b.hidden = !state.folder;
+  const box = $('#firstpage-mode');
+  box.hidden = !state.folder;
   const on = Boolean(state.folder) && state.firstPageFolders.includes(state.folder);
-  b.classList.toggle('on', on);
-  b.textContent = on ? 'PDF PAGE 1: ON' : 'PDF PAGE 1: OFF';
+  box.querySelectorAll('.pdf-chip').forEach((c) => c.classList.toggle('on', (c.dataset.on === 'true') === on));
 }
 
-$('#firstpage-btn').addEventListener('click', async () => {
-  if (!state.folder || isBusy()) return;
-  const on = !state.firstPageFolders.includes(state.folder);
+$('#firstpage-mode').addEventListener('click', async (e) => {
+  const chip = e.target.closest('.pdf-chip');
+  if (!chip || !state.folder || isBusy()) return;
+  const on = chip.dataset.on === 'true';
+  if (on === state.firstPageFolders.includes(state.folder)) return;
   document.body.classList.add('busy');
   const res = await api.setFirstPage(state.folder, on);
   document.body.classList.remove('busy');
@@ -634,6 +642,18 @@ $('#composer').addEventListener('submit', (e) => {
 
 document.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', () => sendRequest(chip.textContent)));
 
+$('#tour-btn').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    if (await api.chooseDemo() === 'tour') await window.startTour();
+  } catch (err) {
+    botSay(`I couldn't open the demo: ${err.message}`);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $('#pick').addEventListener('click', async () => {
   const folder = await api.pickFolder();
   if (folder) useFolder(folder);
@@ -674,8 +694,13 @@ document.querySelectorAll('.zone-btn').forEach((b) =>
   botSay(
     `RAWR! I'm Cleanasaurus, your file maid.\nPick a folder, then tell me what you want in plain English.\nI check every plan for safety before you see it, and I never touch your NEVER zones.${init.mode === 'demo' ? '\n(No Claude API key found, so I\'m in DEMO MODE with offline rules.)' : ''}`,
   );
-  if (!init.usage.asked && !init.screenshot) offerUsageLog();
+  if (!init.usage.asked && !init.screenshot && !init.posterDemo) offerUsageLog();
   if (init.demoFolder) await useFolder(init.demoFolder);
+  if (init.posterDemo) {
+    botSay(`Poster benchmark · CS 3140 folders last used ${init.posterDemo.days} days ago. Press SEND to preview the cleanup.`);
+    $('#input').value = init.posterDemo.request;
+    $('#input').focus();
+  }
   if (init.screenshot) {
     await sendRequest(init.screenshotRequest || 'Free up space and sort my school files by class');
     setTimeout(() => {

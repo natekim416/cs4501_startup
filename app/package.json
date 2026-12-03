@@ -8,6 +8,8 @@
     "start": "electron .",
     "demo-files": "node scripts/make-demo-folder.js",
     "demo": "node scripts/make-demo-folder.js && electron . --demo-folder=$HOME/CleanasaurusDemo/Downloads",
+    "poster-demo": "electron . --poster-demo=60",
+    "poster-demo:recent": "electron . --poster-demo=5",
     "test": "node --import ./test/setup.js --test test/*.test.js test/stories/*.test.js",
     "test:ui": "node scripts/ui-test.js",
     "test:todos": "node scripts/check-todos.js",

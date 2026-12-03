@@ -25,4 +25,6 @@ const steps = fs.existsSync(results) ? JSON.parse(fs.readFileSync(results, 'utf8
 for (const s of steps) console.log(`${s.ok ? '✔' : '✖'} ${s.name}${s.detail ? `  (${s.detail})` : ''}`);
 const passed = steps.length > 0 && steps.every((s) => s.ok);
 console.log(passed ? `\nUI smoke test passed (${steps.length} steps)` : '\nUI smoke test FAILED');
+// The run's folders include a 1 GB fake recording; never leave them behind.
+fs.rmSync(base, { recursive: true, force: true });
 process.exit(passed ? 0 : 1);

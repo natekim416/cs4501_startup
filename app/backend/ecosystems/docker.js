@@ -42,8 +42,19 @@ function dockerItems({ run = dockerFor(os.homedir()) } = {}) {
   } catch {
     return { available: false, message: NOT_RUNNING, items: [], volumes: [] };
   }
-  const images = rows(run('docker', ['image', 'ls', '--format', '{{json .}}']));
-  const containers = rows(run('docker', ['ps', '-a', '--format', '{{json .}}']));
+  // Docker installs differ (no buildx, old CLIs), so a command that fails must never stop the scan. And it
+  // must fail closed: if the containers can't be listed, no image is offered, since any might be in use.
+  const tryRun = (args) => {
+    try {
+      return { ok: true, out: run('docker', args) };
+    } catch {
+      return { ok: false, out: '' };
+    }
+  };
+  const imageList = tryRun(['image', 'ls', '--format', '{{json .}}']);
+  const containerList = tryRun(['ps', '-a', '--format', '{{json .}}']);
+  const images = imageList.ok && containerList.ok ? rows(imageList.out) : [];
+  const containers = rows(containerList.out);
   // An image is in use if any container, running or stopped, was made from it. A container can name its
   // image by digest or full name, so each one is also resolved to an image id (red-team round 3 F4).
   const used = new Set(containers.flatMap((c) => [c.ImageID, c.Image]).filter(Boolean));
@@ -78,7 +89,9 @@ function dockerItems({ run = dockerFor(os.homedir()) } = {}) {
         rebuild: { note: tagged ? `If you need ${name} again, run docker pull ${name}.` : 'An untagged image comes back the next time you build its Dockerfile.', docker: [['image', 'rm', i.ID]] },
       };
     });
-  const cache = parseSize((String(run('docker', ['builder', 'du']) || '').match(/Total:\s*(\S+)/) || [])[1]);
+  // Needs buildx on newer Docker; without it there's simply no build-cache item.
+  const builder = tryRun(['builder', 'du']);
+  const cache = builder.ok ? parseSize((String(builder.out || '').match(/Total:\s*(\S+)/) || [])[1]) : 0;
   if (cache > 0) {
     items.push({
       type: 'docker-build-cache',
@@ -90,7 +103,7 @@ function dockerItems({ run = dockerFor(os.homedir()) } = {}) {
       rebuild: { note: 'Docker rebuilds its build cache on the next build.', docker: [['builder', 'prune', '-f']] },
     });
   }
-  const volumes = rows(run('docker', ['volume', 'ls', '--format', '{{json .}}'])).map((v) => ({
+  const volumes = rows(tryRun(['volume', 'ls', '--format', '{{json .}}']).out).map((v) => ({
     type: 'docker-volume',
     path: `docker-volume:${v.Name}`,
     label: 'never',

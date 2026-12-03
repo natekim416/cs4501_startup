@@ -24,7 +24,10 @@ function inside(child, root) {
 }
 
 // xcode: what the Xcode check found unused (US-08). Only those exact items in ~/Library can be cleaned.
-function validate(plan, { scan, findings, profile, now, named, home, condaExports, trashDir, xcode = [], docker = [], ml = [] }) {
+// caches / dev: what the engine already measured, so checking a plan doesn't walk the caches or re-measure
+// build folders. freshHash: execute() sets it so duplicates are compared by re-reading both files right then.
+function validate(plan, { scan, findings, profile, now, named, home, condaExports, trashDir, xcode = [], docker = [], ml = [], caches = null, dev = null, freshHash = false }) {
+  projectDirs.clear(); // project answers last for one check only
   const errors = [];
   const warnings = [];
   const needsApproval = [];
@@ -40,6 +43,12 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
   const destRoots = profile.data.targetPlan.destRoots.length ? profile.data.targetPlan.destRoots : [scan.root];
   const flagged = new Set(findings.map((f) => path.resolve(f.path)));
   const sizes = new Map(scan.files.map((f) => [path.resolve(f.path), f.size]));
+  // Full SHA-256 values the scan already computed for files that share a size with another file.
+  const hashes = new Map(scan.files.filter((f) => f.sha256).map((f) => [path.resolve(f.path), f.sha256]));
+  const devBytes = new Map((dev || []).map((d) => [path.resolve(d.path), d.bytes]));
+  let cacheList = caches;
+  const knownCaches = () => cacheList || (cacheList = toolCaches(home));
+  const proofs = new Map(); // one rebuild proof per path for this check
 
   // Virtual file system for the dry run.
   const files = new Set(scan.files.map((f) => path.resolve(f.path)));
@@ -130,7 +139,7 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
     }
     // A package-manager cache we know is matched by its exact path before the zone check: the Yarn and pnpm
     // caches live in ~/Library, which is always NEVER (REG-8). Anything else there, even next to them, still is.
-    const knownCache = a.op === 'clear_cache' && toolCaches(home).find((c) => path.resolve(c.path) === src);
+    const knownCache = a.op === 'clear_cache' && knownCaches().find((c) => path.resolve(c.path) === src);
     // A code project is NEVER for moves, but its gitignored build folders are what the rebuild proof checks.
     const zone = a.op === 'delete_rebuildable' ? profile.zoneFor(src, { ignoreRepos: true }) : profile.zoneFor(src);
     if (zone === 'never' && !knownCache) return fail(`${src} is in a NEVER-touch zone. Remove this action.`);
@@ -164,22 +173,28 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
       const keep = path.resolve(a.keep);
       if (keep === src) return fail('"keep" and "path" are the same file.');
       if (!fileExists(keep)) return fail(`The kept copy ${keep} would not exist after this plan, so nothing would survive.`);
-      if (!sameContent(src, keep)) return fail(`${path.basename(src)} and ${path.basename(keep)} have different contents (SHA-256 differs). They are versions, not duplicates. Do not trash; ask the user instead.`);
+      const same = !freshHash && hashes.has(src) && hashes.has(keep) ? hashes.get(src) === hashes.get(keep) : sameContent(src, keep);
+      if (!same) return fail(`${path.basename(src)} and ${path.basename(keep)} have different contents (SHA-256 differs). They are versions, not duplicates. Do not trash; ask the user instead.`);
       files.delete(src);
       removed.set(src, keep);
       bytesFreed += sizes.get(src) || 0;
-      if (zone === 'ask') needsApproval.push(id);
+      // A copy inside a project (package.json, Makefile, ...) may be one the project needs, so it starts
+      // unchecked whatever the zone; the user decides (review R3 #3, backing up the prompt's rule in code).
+      if (zone === 'ask' || inProject(src, scan.root)) needsApproval.push(id);
     } else if (a.op === 'delete_rebuildable') {
       if (!inside(src, scan.root)) return fail(`${src} is outside the folder being cleaned.`);
-      const proof = rebuildProof(src, { now, named, home, condaExports });
+      if (!proofs.has(src)) proofs.set(src, rebuildProof(src, { now, named, home, condaExports }));
+      const proof = proofs.get(src);
       if (!proof.ok) {
         for (const f of proof.failures) errors.push({ action: id, condition: f.condition, message: `Rebuild proof failed: ${f.message}` });
         return;
       }
       recipes[id] = proof.recipe;
-      bytesFreed += measureFreeable(src);
-      // Everything inside goes with it, so none of it can count as a surviving copy (F9).
-      for (const f of [...files]) if (inside(f, src)) files.delete(f);
+      bytesFreed += devBytes.has(src) ? devBytes.get(src) : measureFreeable(src);
+      // Everything inside goes with it, so none of it can count as a surviving copy (F9). Deleting from a Set
+      // while iterating it is safe, so there's no copy per action.
+      const prefix = src + path.sep;
+      for (const f of files) if (f === src || f.startsWith(prefix)) files.delete(f);
       if (zone === 'ask') needsApproval.push(id);
     } else if (a.op === 'clear_cache') {
       // Only the package-manager caches we know re-download on demand; nothing else, wherever it is.
@@ -221,6 +236,29 @@ function result(ok, errors, warnings = [], needsApproval = [], strange = [], byt
 // Older callers may pass a profile without US-04's protections.
 function protectedBy(profile, target, root) {
   return typeof profile.protectedBy === 'function' ? profile.protectedBy(target, root) : null;
+}
+
+const PROJECT_MARKERS = ['package.json', 'pyproject.toml', 'requirements.txt', 'setup.py', 'Cargo.toml', 'go.mod', 'Makefile', 'CMakeLists.txt', 'pom.xml', 'build.gradle', 'Gemfile', 'composer.json', 'Package.swift', 'Podfile', '.git'];
+const projectDirs = new Map();
+// True if a folder between the file and the scanned folder (inclusive) looks like a code project.
+function inProject(file, root) {
+  const top = path.resolve(root);
+  for (let dir = path.dirname(path.resolve(file)); dir.startsWith(top); dir = path.dirname(dir)) {
+    if (!projectDirs.has(dir)) {
+      let hit = PROJECT_MARKERS.some((m) => fs.existsSync(path.join(dir, m)));
+      if (!hit) {
+        try {
+          hit = fs.readdirSync(dir).some((n) => n.endsWith('.xcodeproj') || n.endsWith('.sln'));
+        } catch {
+          hit = false;
+        }
+      }
+      projectDirs.set(dir, hit);
+    }
+    if (projectDirs.get(dir)) return true;
+    if (dir === top || dir === path.dirname(dir)) break;
+  }
+  return false;
 }
 
 function sameContent(a, b) {

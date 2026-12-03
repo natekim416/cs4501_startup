@@ -382,18 +382,42 @@ const STEPS = [
     b.click();
     await __t.waitFor(() => document.querySelector('#mode').textContent !== 'LOCAL', 'badge back');
     return 'ok';`],
-  ['US-23 PDF PAGE 1 is off until the student turns it on for this folder, says once what it reads, and saves both ways', `
-    const b = await __t.waitFor(() => document.querySelector('#firstpage-btn:not([hidden])'), 'PDF PAGE 1 button');
-    if (b.textContent !== 'PDF PAGE 1: OFF') throw new Error('starts as ' + b.textContent);
+  ['US-23 SORT PDFS BY is NAME until the student picks NAME + PAGE 1 for this folder, says once what it reads, and saves both ways', `
+    const box = await __t.waitFor(() => document.querySelector('#firstpage-mode:not([hidden])'), 'SORT PDFS BY switch');
+    const chip = (on) => box.querySelector('.pdf-chip[data-on="' + on + '"]');
+    const mode = () => box.querySelector('.pdf-chip.on').textContent;
+    if (mode() !== 'NAME') throw new Error('starts as ' + mode());
     const saved = async () => (await api.init()).profile.firstPageFolders.includes(state.folder);
-    b.click();
-    await __t.waitFor(() => b.textContent === 'PDF PAGE 1: ON' && !document.body.classList.contains('busy'), 'button on');
+    chip(true).click();
+    await __t.waitFor(() => mode() === 'NAME + PAGE 1' && !document.body.classList.contains('busy'), 'page 1 on');
     await __t.waitFor(() => /only page 1/i.test(__t.botText()), 'what-it-reads notice');
     if (!(await saved())) throw new Error('not saved on');
-    b.click();
-    await __t.waitFor(() => b.textContent === 'PDF PAGE 1: OFF' && !document.body.classList.contains('busy'), 'button off');
+    chip(false).click();
+    await __t.waitFor(() => mode() === 'NAME' && !document.body.classList.contains('busy'), 'back to name');
     if (await saved()) throw new Error('still saved on');
     return 'ok';`],
+  // A plan capped at 500 changes ends with a notice. OK on it acknowledges it; it must not retire the plan.
+  ['OK on the "more than 500 changes" notice keeps the plan approvable, and APPROVE runs it', async ({ win, base }) => {
+    const big = path.join(base, 'Big');
+    fs.mkdirSync(big);
+    for (let i = 0; i < 600; i++) fs.writeFileSync(path.join(big, `Screenshot ${i}.png`), `x${i}`);
+    return page(win, `
+      await window.api.setZone(${JSON.stringify(big)}, 'free');
+      await useFolder(${JSON.stringify(big)});
+      const before = __t.liveCards().at(-1);
+      await sendRequest('Organize everything');
+      const card = await __t.waitFor(() => __t.liveCards().at(-1) !== before && __t.liveCards().at(-1), 'plan card');
+      const q = await __t.waitFor(() => [...document.querySelectorAll('.question')].find((b) => /more than 500 changes/.test(b.textContent)), 'cap notice');
+      [...q.querySelectorAll('button')].find((b) => b.textContent === 'OK').click();
+      await __t.sleep(300);
+      if (card.classList.contains('stale')) throw new Error('OK retired the plan');
+      const approve = card.querySelector('.btn-primary');
+      if (approve.disabled) throw new Error('APPROVE is disabled after OK');
+      const done = (__t.botText().match(/Done! /g) || []).length;
+      approve.click();
+      await __t.waitFor(() => (__t.botText().match(/Done! /g) || []).length > done, 'Done message', 30000);
+      return 'notice acknowledged, plan ran';`);
+  }],
   // Last, so a failure can't strand the other steps on a foreign page. Red-team F15.
   ['SEC: the window cannot be navigated to another page or open new windows, so no other page gets the app API', async ({ win, base }) => {
     const evil = path.join(base, 'evil.html');

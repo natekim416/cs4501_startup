@@ -25,12 +25,11 @@ process.env.TMPDIR = WORK;
 process.env.HOME = fs.mkdtempSync(path.join(WORK, 'home-'));
 fs.mkdirSync(path.join(process.env.HOME, 'Library'));
 
-const { makeDevDemo } = require('./make-dev-demo');
-const { age, tmp } = require('../test/stories/helpers');
+const { makeDevDemo, BENCHMARK_REQUEST: REQUEST } = require('./make-dev-demo');
+const { tmp } = require('../test/stories/helpers');
 const { Engine } = require('../backend/engine');
-const { findArtifacts, lastChanged, INACTIVE_DAYS } = require('../backend/devclutter');
+const { findArtifacts, lastChanged } = require('../backend/devclutter');
 
-const REQUEST = "I'm done with CS 3140 and the hackathon. Free up space.";
 // Ground truth per project: did the student ask for it, and can its build folder be rebuilt exactly?
 const TRUTH = {
   'cs3140-hw1': { wanted: true, safe: true },
@@ -91,12 +90,6 @@ function cleanMyMacPicks(root) {
   return picks;
 }
 
-function laptop({ classEndedDaysAgo }) {
-  const root = makeDevDemo(path.join(tmp('cleanasaurus-bench-'), 'code'));
-  if (classEndedDaysAgo < INACTIVE_DAYS) for (const p of ['cs3140-hw1', 'cs3140-final']) age(path.join(root, p), classEndedDaysAgo);
-  return root;
-}
-
 function score(name, picked, items, extra = {}) {
   const bytes = (list) => list.reduce((n, d) => n + d.bytes, 0);
   const target = items.filter((d) => TRUTH[d.name] && TRUTH[d.name].wanted && TRUTH[d.name].safe);
@@ -115,7 +108,7 @@ function score(name, picked, items, extra = {}) {
 }
 
 async function run(scenario) {
-  const root = laptop(scenario);
+  const root = makeDevDemo(path.join(tmp('cleanasaurus-bench-'), 'code'), scenario);
   const items = findArtifacts(root)
     .filter((d) => BUILD.has(path.basename(d.path)))
     .map((d) => ({ name: path.basename(d.project), bytes: d.bytes, project: d.project }));

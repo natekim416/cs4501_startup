@@ -5,7 +5,7 @@ const path = require('path');
 const { scan } = require('./scanner');
 const { findArtifacts, lastChanged, labelPath, toolCaches, exportCondaEnv, rebuildProof, INACTIVE_DAYS } = require('./devclutter');
 const { listTrash } = require('./trash');
-const { xcodeItems, xcrunFor } = require('./ecosystems/xcode');
+const { xcodeItems, xcrunFor, isDerivedData } = require('./ecosystems/xcode');
 const { dockerItems, dockerFor, reportDockerFreed } = require('./ecosystems/docker');
 const { mlItems } = require('./ecosystems/ml');
 const { matchProjects, matchProtect, courseCodes } = require('./intent');
@@ -14,14 +14,21 @@ const { rebuild } = require('./rebuild');
 const { breakdown } = require('./breakdown');
 const { scanFiles } = require('./malware');
 const { validate } = require('./validator');
-const { makePlan, batches, mergeBatchPlans, localModeNotice, MAX_FILES_IN_PROMPT } = require('./planner');
+const { makePlan, batches, mergeBatchPlans, localModeNotice, MAX_FILES_IN_PROMPT, expandRefs, fileRefs, makeClient } = require('./planner');
 const { sweepOffer, lastSemesterEnd } = require('./semester');
 const { Executor } = require('./executor');
-const { Profile, protectName } = require('./profile');
+const { Profile, protectName, clearRepoCache } = require('./profile');
 const { courseFor, courseInName, readFirstPages, firstPageNotice } = require('./first-page');
 const { UsageLog } = require('./usage-log');
 
 const MAX_ATTEMPTS = 3;
+// Speed: the Mac-wide inventory (package caches, Xcode, Docker, models, the Trash) is reused for 5 minutes,
+// and a plan right after opening a folder reuses that scan if the folder hasn't changed.
+const INVENTORY_TTL_MS = 5 * 60 * 1000;
+const RESCAN_SKIP_MS = 30 * 1000;
+// Parts planned at the same time. A 5,000-file folder is 13 parts; with 8 at a time it waited through two
+// rounds of Claude calls. The SDK retries once if the API says it's busy.
+const MAX_PARALLEL_PARTS = 16;
 const OPS = ['mkdir', 'move', 'rename', 'trash_duplicate', 'quarantine', 'delete_rebuildable', 'clear_cache', 'remove_simulator', 'remove_docker', 'delete_from_trash'];
 const ESTIMATE_GAP = 0.1;
 
@@ -50,12 +57,17 @@ function countOps(actions) {
 }
 
 // Red-team F13: a model that never answers can't leave the app stuck on "Planning...".
-function withTimeout(promise, ms) {
+// Runs start(signal) with a time limit. On timeout the signal is aborted, so the HTTP request really stops.
+function withTimeout(start, ms) {
+  const controller = new AbortController();
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Claude didn't answer within ${Math.round(ms / 1000)} seconds. Try again, or ask for something smaller.`)), ms);
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Claude didn't answer within ${Math.round(ms / 1000)} seconds. Try again, or ask for something smaller.`));
+    }, ms);
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([start(controller.signal), timeout]).finally(() => clearTimeout(timer));
 }
 
 const MAX_ACTIONS_PER_PLAN = 500;
@@ -63,8 +75,9 @@ const MAX_ACTIONS_PER_PLAN = 500;
 const MAX_FIRST_PAGES = 400;
 
 class Engine {
-  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 90000, dockerRun = null, readPdfPages = readFirstPages } = {}) {
+  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 150000, dockerRun = null, readPdfPages = readFirstPages, maxParallelParts = MAX_PARALLEL_PARTS } = {}) {
     this.planTimeoutMs = planTimeoutMs;
+    this.maxParallelParts = maxParallelParts;
     // US-23: reads page 1 of PDFs in opted-in folders. Tests pass a fake. Results are kept per file, so a
     // rescan doesn't reopen a PDF that hasn't changed.
     this.readPdfPages = readPdfPages;
@@ -119,6 +132,7 @@ class Engine {
   // US-23: turn page-1 reading on or off for a folder. Returns the one-time notice, or null after that.
   setFirstPage(folder, on) {
     this.profile.setFirstPage(folder, on === true);
+    this.lastScan = null; // page 1 is read during the scan, so the next plan scans again
     const first = on === true && !this.profile.data.firstPageExplained;
     if (first) {
       this.profile.data.firstPageExplained = true;
@@ -186,11 +200,9 @@ class Engine {
     return { ...info, sweep: this.sweepOffer() };
   }
 
-  scanFolder(folder) {
-    this.folder = folder;
-    this.snapshot = scan(folder);
-    const firstPagesRead = this.readFirstPagesFor(this.snapshot.files);
-    this.dev = findArtifacts(folder);
+  // Package caches, Xcode, Docker, models and the Trash: asked again only when missing or over 5 minutes old.
+  refreshInventory() {
+    if (this.inventoryAt && Date.now() - this.inventoryAt <= INVENTORY_TTL_MS) return;
     this.caches = toolCaches(this.home);
     this.xcode = this.findXcode();
     const docker = this.findDocker();
@@ -198,6 +210,33 @@ class Engine {
     this.dockerMessage = docker.message;
     this.ml = this.findMl();
     this.trashItems = listTrash(this.trashDir);
+    this.inventoryAt = Date.now();
+  }
+
+  refreshNamed(request) {
+    const r = String(request).toLowerCase();
+    if (/xcode|simulator|deriveddata/.test(r)) this.xcode = this.findXcode();
+    if (/docker/.test(r)) {
+      const docker = this.findDocker();
+      this.docker = docker.items;
+      this.dockerMessage = docker.message;
+    }
+    if (/model|hugging ?face|\bml\b/.test(r)) this.ml = this.findMl();
+    if (/cache/.test(r)) this.caches = toolCaches(this.home);
+    if (/trash|bin\b/.test(r)) this.trashItems = listTrash(this.trashDir);
+  }
+
+  // The folder itself is always rescanned (cheap: unchanged files keep their hashes). The Mac-wide inventory
+  // is refreshed only when it's missing, older than 5 minutes, or something ran since.
+  scanFolder(folder) {
+    clearRepoCache(); // git projects may have appeared or gone since the last scan
+    this.folder = folder;
+    this.snapshot = scan(folder);
+    this.lastScan = { folder, at: Date.now(), mtime: folderMtime(folder) };
+    this.projectMemo = new Map(); // course, age and git state per project, for this scan
+    const firstPagesRead = this.readFirstPagesFor(this.snapshot.files);
+    this.dev = findArtifacts(folder);
+    this.refreshInventory();
     this.exportCondaEnvs();
     const malware = scanFiles(this.snapshot.files);
     this.unknownApps = malware.findings.filter((f) => f.quarantine === false);
@@ -238,7 +277,9 @@ class Engine {
   }
 
   // Plans, validates, and feeds errors back to the planner until the plan passes or attempts run out.
-  async plan(request, onAttempt = () => {}) {
+  // preset: a plan already made (an answer applied to the last plan). It is checked like any other plan;
+  // only if it fails does Claude get asked again.
+  async plan(request, onAttempt = () => {}, { preset = null } = {}) {
     if (!this.folder) throw new Error('Pick a folder first.');
     const started = Date.now();
     this.lastPlan = null;
@@ -246,7 +287,14 @@ class Engine {
       this.track('plan', { refused: true, zone: 'never' });
       return this.emptyResult(`This folder is in a NEVER zone (${this.profile.zoneInfo(this.folder).reason}), so I won't touch anything in it.`);
     }
-    this.scanFolder(this.folder);
+    // Opening the folder just scanned it; scan again only if that was over 30 s ago or the folder changed.
+    const recent = this.lastScan && this.lastScan.folder === this.folder && Date.now() - this.lastScan.at < RESCAN_SKIP_MS && this.lastScan.mtime === folderMtime(this.folder);
+    const inventoryBefore = this.inventoryAt;
+    if (!recent) this.scanFolder(this.folder);
+    else this.refreshInventory();
+    // A request that names one of these asks about it now, so it is looked up fresh (not from the 5-minute
+    // inventory). Answers re-plan with the original request through the preset path, which skips this.
+    if (!preset && this.inventoryAt === inventoryBefore) this.refreshNamed(request);
     // US-01: "where did my space go?" is a question, not a cleanup. Measure and answer; change nothing.
     if (/where.*(space|storage)|what.*taking.*(space|room)|breakdown|why.*(full|no (space|room))/i.test(request)) return this.answerBreakdown();
     // Projects the request names. Only these may skip the 30-day rule, and plain code decides it, not the LLM.
@@ -284,40 +332,102 @@ class Engine {
     // US-10: a model the request names by name may go even if it was used recently.
     const lower = request.toLowerCase();
     const namedModels = this.ml.filter((x) => [x.model, x.model.split('/').pop()].some((n) => n.length >= 4 && new RegExp(`(^|[^\\w-])${n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w-])`).test(lower))).map((x) => x.model);
-    if (namedModels.length) this.ml = this.findMl(namedModels);
-    const ctx = { scan: this.snapshot, dev, caches: this.caches, findings: this.findings, profile: this.profile, named: intent.matched, intent, home: this.home, condaExports: this.condaExports, trashDir: this.trashDir, trashItems: this.trashItems, xcode: this.xcode, docker: this.docker, dockerMessage: this.dockerMessage, ml: this.ml };
+    // A named model is offered for this plan only; the cached inventory stays as found.
+    const ml = namedModels.length ? this.findMl(namedModels) : this.ml;
+    const ctx = { scan: this.snapshot, dev, caches: this.caches, findings: this.findings, profile: this.profile, named: intent.matched, intent, home: this.home, condaExports: this.condaExports, trashDir: this.trashDir, trashItems: this.trashItems, xcode: this.xcode, docker: this.docker, dockerMessage: this.dockerMessage, ml, refs: fileRefs(this.snapshot), projectMemo: this.projectMemo };
     let { plan, check, attempts } = { plan: null, check: null, attempts: [] };
-    if (this.mode === 'llm' && this.snapshot.files.length > MAX_FILES_IN_PROMPT) {
+    // An answer applied to the last plan (preset) is checked as it is, for a folder of any size; only if it
+    // fails is Claude asked again. (It used to be honored only for single-part folders, so on a big folder
+    // every answer re-planned the whole folder.)
+    const presetCheck = preset && validate(preset, ctx);
+    if (presetCheck && presetCheck.ok) {
+      const attempt = { attempt: 1, ok: true, errors: [], applied: true };
+      onAttempt(attempt);
+      ({ plan, check, attempts } = { plan: preset, check: presetCheck, attempts: [attempt] });
+    } else if (this.mode === 'llm' && this.snapshot.files.length > MAX_FILES_IN_PROMPT) {
       // US-22: a big folder goes to Claude in batches; each batch is planned and checked on its own, then
       // the merged plan is checked once more against the whole folder below.
-      const results = [];
-      const groups = batches(this.snapshot.files, MAX_FILES_IN_PROMPT);
-      for (const [n, group] of groups.entries()) {
+      const groups = batches(this.snapshot.files, MAX_FILES_IN_PROMPT, this.snapshot.duplicates);
+      // Speed: part 1 goes first so it writes the API cache for the shared context. The other parts start as
+      // soon as part 1's answer begins (the cache is written by then), up to 16 at a time, rather than after
+      // part 1 finishes. Results keep their part order.
+      const results = new Array(groups.length);
+      let nextPart = 1;
+      // A part that fails (a timeout, an API error) is kept as a failed part, so the parts that worked, and
+      // were paid for, still make the plan; mergeBatchPlans turns the failure into a question.
+      const planPart = async (n, group, onStarted) => {
+        try {
+          await planOnePart(n, group, onStarted);
+        } catch (err) {
+          attempts.push({ attempt: 'error', ok: false, errors: [err.message], batch: n + 1 });
+          onAttempt(attempts.at(-1));
+          results[n] = { ok: false, actions: [], questions: [], error: err.message, thrown: err };
+        }
+      };
+      const planOnePart = async (n, group, onStarted) => {
         const inBatch = new Set(group.map((f) => f.path));
         const scanPart = { ...this.snapshot, files: group, duplicates: this.snapshot.duplicates.filter((g) => g.files.every((f) => inBatch.has(f))) };
         // Mac-wide items (build folders, caches, Docker, models, Xcode, the Trash) go to the first batch only,
         // so each is planned once (round 3 F2).
-        const part = n === 0 ? { ...ctx, scan: scanPart } : { ...ctx, scan: scanPart, dev: [], caches: [], trashItems: [], xcode: [], docker: [], ml: [] };
+        const part = n === 0 ? { ...ctx, scan: scanPart, onStarted } : { ...ctx, scan: scanPart, dev: [], caches: [], trashItems: [], xcode: [], docker: [], ml: [] };
         const r = await this.attemptPlan(request, part, onAttempt);
         attempts.push(...r.attempts.map((a) => ({ ...a, batch: n + 1 })));
-        const actions = (Array.isArray(r.plan.actions) ? r.plan.actions : []).filter((a) => a && typeof a === 'object').map((a) => ({ ...a, id: `b${n + 1}-${a.id}` }));
-        results.push({ ok: r.check.ok, actions, error: r.check.ok ? null : r.check.errors[0] && r.check.errors[0].message });
-      }
+        const prefix = (a) => ({ ...a, id: `b${n + 1}-${a.id}` });
+        const actions = (Array.isArray(r.plan.actions) ? r.plan.actions : []).filter((a) => a && typeof a === 'object').map(prefix);
+        // Answers apply instantly (if_chosen), so their actions get the same part prefix to keep ids unique.
+        const questions = (Array.isArray(r.plan.questions) ? r.plan.questions : []).filter((q) => q && typeof q === 'object')
+          .map((q) => (Array.isArray(q.if_chosen) ? { ...q, if_chosen: q.if_chosen.map((c) => (c && Array.isArray(c.actions) ? { ...c, actions: c.actions.filter((a) => a && typeof a === 'object').map(prefix) } : c)) } : q));
+        results[n] = { ok: r.check.ok, actions, questions, truncated: Boolean(r.plan.truncatedFrom), error: r.check.ok ? null : r.check.errors[0] && r.check.errors[0].message };
+      };
+      // One plan holds at most 500 steps, so once the parts that finished already have that many, the rest
+      // aren't sent to Claude at all (they'd be thrown away); the user approves and asks again for the rest.
+      // Only parts that passed count: a failed part's actions are thrown away (review round 2 #3).
+      const planned = () => results.reduce((sum, r) => sum + (r && r.ok ? r.actions.length : 0), 0);
+      let skipped = 0;
+      const worker = async () => {
+        while (nextPart < groups.length) {
+          const n = nextPart++;
+          if (planned() >= MAX_ACTIONS_PER_PLAN) {
+            results[n] = { ok: true, actions: [], questions: [], skipped: true };
+            skipped += 1;
+            continue;
+          }
+          await planPart(n, groups[n]);
+        }
+      };
+      let release;
+      const othersMayStart = new Promise((resolve) => (release = resolve));
+      const first = planPart(0, groups[0], release).finally(release);
+      await othersMayStart;
+      // Part 1 couldn't reach Claude at all (bad key, no network, no credit): it fails before any answer
+      // starts, so say that, as a single folder would, instead of starting the other parts (review #3).
+      if (results[0] && results[0].thrown) throw results[0].thrown;
+      await Promise.allSettled([first, ...Array.from({ length: Math.min(this.maxParallelParts, groups.length - 1) }, worker)]);
+      if (results.every((r) => r.thrown || r.skipped)) throw results[0].thrown || new Error('Nothing was planned.');
       const merged = mergeBatchPlans(results);
+      if ((skipped || results.some((r) => r.truncated)) && merged.actions.length <= MAX_ACTIONS_PER_PLAN) {
+        merged.questions.push({ text: `This folder needs more changes than fit in one plan, so this plan has the first ${merged.actions.length}. Approve it, then ask again for the rest.`, options: ['OK'], info: true });
+      }
       // One plan is capped at 500 actions; keep the first 500 and say so, rather than drop it all (round 3 F3).
       if (merged.actions.length > MAX_ACTIONS_PER_PLAN) {
         merged.actions = merged.actions.slice(0, MAX_ACTIONS_PER_PLAN);
-        merged.questions.push({ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'] });
+        merged.questions.push({ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'], info: true });
       }
-      plan = { summary: `I planned this folder in ${groups.length} parts of up to ${MAX_FILES_IN_PROMPT} files.`, actions: merged.actions, questions: merged.questions };
+      // A big folder's reply is short bullets by kind of step, like a single plan's (each part's own summary would repeat).
+      const WORDS = { mkdir: 'new folders', move: 'files to move', rename: 'files to rename', trash_duplicate: 'duplicate copies to the Trash', quarantine: 'risky files to quarantine', delete_rebuildable: 'build folders to delete (rebuildable)', clear_cache: 'caches to clear', delete_from_trash: 'Trash items to delete for good', remove_simulator: 'simulators to remove', remove_docker: 'Docker items to remove' };
+      const counts = merged.actions.reduce((m, a) => m.set(a.op, (m.get(a.op) || 0) + 1), new Map());
+      const bullets = [...counts].map(([op, n]) => `- ${n} ${WORDS[op] || op}`);
+      plan = { summary: bullets.length ? `Plan (${groups.length} parts, checked together):\n${bullets.join('\n')}` : `I looked at this folder in ${groups.length} parts and found nothing safe to change.`, actions: merged.actions, questions: merged.questions };
       check = validate(plan, ctx);
     } else {
       ({ plan, check, attempts } = await this.attemptPlan(request, ctx, onAttempt));
     }
 
+    const tooMany = plan.truncatedFrom ? [{ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'], info: true }] : [];
     const questions = Array.isArray(plan.questions)
-      ? plan.questions.filter((q) => q && typeof q.text === 'string' && Array.isArray(q.options)).map((q) => ({ text: q.text, options: q.options.filter((o) => typeof o === 'string') }))
+      ? plan.questions.filter((q) => q && typeof q.text === 'string' && Array.isArray(q.options)).map((q) => ({ text: q.text, options: q.options.filter((o) => typeof o === 'string'), ...(typeof q.memo === 'string' ? { memo: q.memo } : {}), ...(q.info === true ? { info: true } : {}) }))
       : [];
+    questions.push(...tooMany);
     if (!check.ok) {
       // Still failing after the retries: keep only the actions that pass on their own, and ask.
       const bad = new Set(check.errors.map((e) => e.action).filter(Boolean));
@@ -355,7 +465,7 @@ class Engine {
       // US-30: permanent deletes start unchecked; the user opts in and confirms.
       if (a.op === 'delete_from_trash') Object.assign(a, { checked: false, note: 'Permanent: this deletes it from the Trash for good and cannot be undone.' });
       // Xcode's own build data has its own 30-day rule (US-08); its parent folder isn't a project.
-      if (a.op !== 'delete_rebuildable' || this.xcode.some((x) => x.path === a.path) || this.ml.some((x) => x.path === a.path)) continue;
+      if (a.op !== 'delete_rebuildable' || this.xcode.some((x) => x.path === a.path) || ml.some((x) => x.path === a.path)) continue;
       const days = Math.floor((Date.now() - lastChanged(path.dirname(a.path))) / 864e5);
       if (days < INACTIVE_DAYS) Object.assign(a, { checked: false, note: `${path.basename(path.dirname(a.path))} is still active (changed ${days} day${days === 1 ? '' : 's'} ago). Check it only if you're sure.` });
     }
@@ -374,7 +484,7 @@ class Engine {
       ms: Date.now() - started,
       ...countOps(plan.actions || []),
     });
-    const sizes = new Map([...this.snapshot.files.map((f) => [f.path, f.size]), ...this.dev.map((d) => [d.path, d.bytes]), ...this.xcode.map((x) => [x.path, x.bytes]), ...this.docker.map((d) => [d.path, d.bytes]), ...this.ml.map((x) => [x.path, x.bytes]), ...this.trashItems.map((t) => [t.path, t.bytes])]);
+    const sizes = new Map([...this.snapshot.files.map((f) => [f.path, f.size]), ...this.dev.map((d) => [d.path, d.bytes]), ...this.xcode.map((x) => [x.path, x.bytes]), ...this.docker.map((d) => [d.path, d.bytes]), ...ml.map((x) => [x.path, x.bytes]), ...this.trashItems.map((t) => [t.path, t.bytes])]);
     const dayAgo = Date.now() - 864e5;
     const recentlyOpened = (plan.actions || []).map((a) => a.path).filter((p) => {
       try {
@@ -423,17 +533,71 @@ class Engine {
     let plan;
     let check;
     for (let i = 1; i <= MAX_ATTEMPTS; i++) {
-      const made = await withTimeout(makePlan({ request, ...ctx, previous, apiKey: this.apiKey, client: this.llmClient || undefined, local: this.mode === 'local' }), this.planTimeoutMs);
+      const made = await withTimeout((signal) => makePlan({ request, ...ctx, previous, signal, apiKey: this.apiKey, client: this.claudeClient(), local: this.mode === 'local' }), this.planTimeoutMs);
       // Red-team F11: whatever comes back, the rest of the app only ever sees a plan-shaped object.
-      plan = made.plan && typeof made.plan === 'object' ? made.plan : { summary: '', actions: null, questions: [] };
+      const raw = made.plan && typeof made.plan === 'object' ? made.plan : { summary: '', actions: null, questions: [] };
+      // Claude's ids and relative paths become absolute paths before anything checks the plan.
+      plan = expandRefs(structuredClone(raw), ctx);
+      // Grouped moves only become single steps here, after Claude answered, so Claude can't keep a plan under
+      // the checker's 500 steps itself. Keep the first 500 (folders and other steps come before the ungrouped
+      // moves, so nothing kept depends on what's cut) and tell the user to ask again (review round 2 #1).
+      if (Array.isArray(plan.actions) && plan.actions.length > MAX_ACTIONS_PER_PLAN) {
+        plan.truncatedFrom = plan.actions.length;
+        plan.actions = dropOrphanFolders(plan.actions, plan.actions.slice(0, MAX_ACTIONS_PER_PLAN));
+      }
+      this.matchRealNames(plan, ctx);
       check = validate(plan, ctx);
       const attempt = { attempt: i, ok: check.ok, errors: check.errors.map((e) => e.message) };
       attempts.push(attempt);
       onAttempt(attempt);
       if (check.ok) break;
-      previous = { plan, errors: check.errors };
+      previous = { plan: raw, errors: check.errors };
     }
     return { plan, check, attempts };
+  }
+
+  // One Anthropic client for this engine, made on first use (not one per call).
+  claudeClient() {
+    if (this.llmClient) return this.llmClient;
+    if (!this.apiKey || this.mode === 'local') return undefined;
+    if (!this.client || this.clientKey !== this.apiKey) {
+      this.client = makeClient(this.apiKey);
+      this.clientKey = this.apiKey;
+    }
+    return this.client;
+  }
+
+  // macOS names screenshots and recordings with a narrow no-break space before AM/PM ("7.54.49\u202fPM.png"),
+  // and Claude writes it back as a plain space, so the checker saw a file that "does not exist". A path that
+  // doesn't exist is matched to the one scanned path that differs only in spaces or Unicode form; anything
+  // else is left as written, for the checker to judge as before.
+  matchRealNames(plan, ctx) {
+    const norm = (p) => String(p).normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ');
+    const known = [
+      ...ctx.scan.files.map((f) => f.path),
+      ...(ctx.scan.dirs || []).map((d) => path.join(ctx.scan.root, d)),
+      ...(ctx.trashItems || []).map((t) => t.path),
+      ...(ctx.dev || []).map((d) => d.path),
+    ];
+    const byNorm = new Map();
+    for (const k of known) {
+      const n = norm(k);
+      byNorm.set(n, byNorm.has(n) && byNorm.get(n) !== k ? null : k);
+    }
+    const fix = (p) => {
+      if (typeof p !== 'string' || !p || fs.existsSync(p)) return p;
+      const real = byNorm.get(norm(p));
+      return real || p;
+    };
+    const fixAction = (a) => {
+      if (!a || typeof a !== 'object') return;
+      a.path = fix(a.path);
+      a.keep = fix(a.keep);
+    };
+    for (const a of Array.isArray(plan.actions) ? plan.actions : []) fixAction(a);
+    for (const q of Array.isArray(plan.questions) ? plan.questions : []) {
+      for (const c of (q && Array.isArray(q.if_chosen) ? q.if_chosen : [])) for (const a of (c && Array.isArray(c.actions) ? c.actions : [])) fixAction(a);
+    }
   }
 
   // US-08: Xcode build data and simulators unused long enough to offer. Run again at approval, so a
@@ -461,8 +625,13 @@ class Engine {
   }
 
   // US-09: Docker images no container uses, and the build cache. Re-checked at approval, like Xcode.
+  // Whatever Docker does, scanning a folder must still work: a failure means no Docker items.
   findDocker() {
-    return dockerItems({ run: this.dockerRun });
+    try {
+      return dockerItems({ run: this.dockerRun });
+    } catch {
+      return { available: false, message: "I couldn't read Docker's state, so I left Docker out.", items: [], volumes: [] };
+    }
   }
 
   // A reply with nothing to approve.
@@ -509,8 +678,40 @@ class Engine {
       const request = this.lastPlan ? this.lastPlan.request : '';
       return this.plan(`${request} (User picked ${choice})`, onAttempt);
     }
-    this.profile.remember(`${question.replace(/\?$/, '')}: ${choice}`);
+    // DINO MEMORY shows the AI's short topic label, not the whole question, and a new answer on the same
+    // topic replaces the old one. Offline questions have no memo, so they keep their (short) question text,
+    // which the offline planner matches on.
+    const asked = this.lastPlan && (this.lastPlan.plan.questions || []).find((q) => q.text === question);
+    const memo = asked && typeof asked.memo === 'string' && asked.memo.trim() ? asked.memo.trim().slice(0, 40) : '';
+    if (memo) for (const old of this.profile.data.preferences.filter((p) => p.startsWith(`${memo}: `))) this.profile.forget(old);
+    this.profile.remember(`${memo || question.replace(/\?$/, '')}: ${choice}`);
     const request = this.lastPlan ? this.lastPlan.request : '';
+    // Claude already said what each option adds, so apply the choice to the current plan instead of
+    // re-planning from scratch. The result goes through the same checks; a failure falls back to re-planning.
+    const chosen = asked && Array.isArray(asked.if_chosen) && asked.if_chosen.find((c) => c && c.option === choice && Array.isArray(c.actions));
+    if (chosen) {
+      const prev = this.lastPlan.plan;
+      const current = (prev.actions || []).filter((a) => a && typeof a === 'object').map(({ checked, note, ...a }) => a);
+      // The chosen option wins for any file it acts on: the plan's own step on that file (or with the same id)
+      // is replaced, not kept with the choice dropped (review round 2 #2: both used to be "mv-f0").
+      const added = chosen.actions.filter((a) => a && typeof a === 'object');
+      const addedIds = new Set(added.map((a) => a.id));
+      const addedFiles = new Set(added.filter((a) => a.op !== 'mkdir').map((a) => a.path));
+      const kept = current.filter((a) => !addedIds.has(a.id) && (a.op === 'mkdir' || !addedFiles.has(a.path)));
+      // A folder the plan already creates isn't created twice (the checker would refuse the whole answer).
+      const making = new Set(kept.filter((a) => a.op === 'mkdir').map((a) => path.resolve(a.path)));
+      for (let i = added.length - 1; i >= 0; i--) if (added[i].op === 'mkdir' && making.has(path.resolve(added[i].path))) added.splice(i, 1);
+      const replaced = current.length - kept.length;
+      const steps = (n) => `${n} step${n === 1 ? '' : 's'}`;
+      const preset = {
+        summary: !added.length ? `Got it: ${choice}. The plan stays the same.`
+          : replaced ? `Got it: ${choice}. Updated the plan (${steps(added.length)} from your choice, replacing ${steps(replaced)}).`
+            : `Got it: ${choice}. Added ${steps(added.length)} to the plan.`,
+        actions: dropOrphanFolders([...current, ...added], [...kept, ...added]),
+        questions: (prev.questions || []).filter((q) => q !== asked),
+      };
+      return this.plan(request, onAttempt, { preset });
+    }
     return this.plan(`${request} (User answered "${question}" with "${choice}")`, onAttempt);
   }
 
@@ -535,7 +736,16 @@ class Engine {
       return { ok: false, errors: ['Permanently deleting from the Trash needs your confirmation first.'] };
     }
     // Re-check the exact subset the user approved, since unchecking a mkdir can break a later move.
-    const check = validate({ actions: chosen }, { scan: scan(this.folder), findings: this.findings, profile: this.profile, home: this.home, condaExports: this.condaExports, named: this.lastPlan.named, trashDir: this.trashDir, xcode: this.findXcode(), docker: this.findDocker().items, ml: this.findMl(this.lastPlan.namedModels) });
+    // Fresh git answers too: a folder that became a code project since the plan is NEVER again.
+    clearRepoCache();
+    // Docker, Xcode and the model cache are asked again only when an approved step touches them (they are
+    // re-checked at approval so something used since the plan is refused).
+    const deletes = chosen.filter((a) => a.op === 'delete_rebuildable');
+    const needsXcode = chosen.some((a) => a.op === 'remove_simulator') || deletes.some((a) => isDerivedData(path.resolve(a.path), this.home));
+    const xcodeNow = needsXcode ? this.findXcode() : [];
+    const dockerNow = chosen.some((a) => a.op === 'remove_docker') ? this.findDocker().items : [];
+    const mlNow = deletes.length ? this.findMl(this.lastPlan.namedModels) : [];
+    const check = validate({ actions: chosen }, { scan: scan(this.folder), freshHash: true, findings: this.findings, profile: this.profile, home: this.home, condaExports: this.condaExports, named: this.lastPlan.named, trashDir: this.trashDir, xcode: xcodeNow, docker: dockerNow, ml: mlNow });
     if (!check.ok) {
       this.track('run_blocked', { errors: check.errors.length });
       return { ok: false, errors: check.errors.map((e) => e.message) };
@@ -557,6 +767,9 @@ class Engine {
       ...countOps(chosen),
     });
     this.lastPlan = null;
+    // Something changed on disk: the next plan rescans everything.
+    this.inventoryAt = 0;
+    this.lastScan = null;
     // Only what actually ran counts toward what was freed (round 3 F5).
     const okIds = new Set(run.results.filter((r) => r.ok).map((r) => r.id));
     const report = this.freedReport(chosen.filter((a) => okIds.has(a.id)), check.bytesFreed, measuredFreed);
@@ -599,6 +812,8 @@ class Engine {
   // US-15: rebuild something we deleted, from the recipe the proof saved. Logged as a count, never a path.
   // The page names a deleted folder's recipe; the command that runs always comes from our own record (F1).
   rebuild(request, { run } = {}) {
+    this.inventoryAt = 0; // a rebuilt folder is back: look again next time
+    this.lastScan = null;
     const recorded = this.executor.recordedRecipe(request);
     if (!recorded) return { ok: false, message: 'I can only rebuild a folder I deleted myself, using the command I saved when I deleted it.' };
     // US-21: rebuilds are logged by category (never the path), so the pivot test can see they work.
@@ -607,15 +822,38 @@ class Engine {
   }
 
   undoAction(batchId, actionId) {
+    this.inventoryAt = 0; // files came back or were rebuilt: look again next time
+    this.lastScan = null;
     const result = this.executor.undoAction(batchId, actionId);
     this.track('undo_one', { undone: result.undone });
     return result;
   }
 
   undo() {
+    this.inventoryAt = 0; // files came back or were rebuilt: look again next time
+    this.lastScan = null;
     const result = this.executor.undoLast();
     this.track('undo', { undone: result.undone, needsRebuild: result.needsRebuild.length });
     return result;
+  }
+}
+
+// A new folder whose every move or rename was cut (the 500-step cap) or replaced (an answer) would be created
+// empty, so it's dropped. A folder that never had any file going into it was asked for on its own and stays.
+function dropOrphanFolders(before, after) {
+  const into = (a) => (a && (a.op === 'move' ? a.dest : a.op === 'rename' && typeof a.dest === 'string' ? path.dirname(a.dest) : null));
+  const fed = (list, dir) => list.some((a) => {
+    const d = into(a);
+    return typeof d === 'string' && typeof dir === 'string' && (path.resolve(d) === path.resolve(dir) || path.resolve(d).startsWith(path.resolve(dir) + path.sep));
+  });
+  return after.filter((a) => !(a && a.op === 'mkdir') || !fed(before, a.path) || fed(after, a.path));
+}
+
+function folderMtime(folder) {
+  try {
+    return fs.statSync(folder).mtimeMs;
+  } catch {
+    return null;
   }
 }
 

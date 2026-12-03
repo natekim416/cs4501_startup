@@ -161,7 +161,7 @@
     },
     {
       target: () => document.querySelector('#target').closest('.panel'),
-      text: 'The target plan is where organized files are allowed to go. If I ever try to put something somewhere else, my validator blocks it.',
+      text: 'Box 2 is where sorted files may go. If a plan ever tries to put something anywhere else, my validator blocks it.',
     },
     {
       target: () => document.querySelector('#composer'),
@@ -224,7 +224,7 @@
       },
     },
     {
-      text: "That's everything! Pick your own folder with SELECT FOLDER whenever you're ready. Happy cleaning! RAWR!",
+      text: "That's everything! Pick your own folder with CHOOSE FOLDER TO CLEAN whenever you're ready. Happy cleaning! RAWR!",
     },
   ];
 
@@ -263,6 +263,5 @@
     }
   }
 
-  document.querySelector('#tour-btn').addEventListener('click', run);
   window.startTour = run;
 })();

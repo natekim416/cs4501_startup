@@ -55,13 +55,49 @@ function describe(full, root) {
   }
 }
 
+// Reads in 1 MiB steps, so files over 2 GiB hash too (readFileSync throws ERR_FS_FILE_TOO_LARGE on them).
 function hashFile(file) {
   const hash = crypto.createHash('sha256');
-  hash.update(fs.readFileSync(file));
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1 << 20);
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
   return hash.digest('hex');
 }
 
-// Only files that share a size can be duplicates, so hash just those.
+const HEAD_BYTES = 65536;
+
+// Speed: a file keeps its hashes between scans while its size and modified time are unchanged. Keyed by
+// path only, so the cache holds one entry per file instead of growing with every change.
+const hashCache = new Map();
+function cachedHash(f, kind, fn) {
+  let entry = hashCache.get(f.path);
+  if (!entry || entry.size !== f.size || entry.mtime !== f.modified) {
+    entry = { size: f.size, mtime: f.modified, value: {} };
+    hashCache.set(f.path, entry);
+  }
+  if (!(kind in entry.value)) entry.value[kind] = fn(f.path);
+  return entry.value[kind];
+}
+
+// The first 64 KB is enough to tell most same-size files apart without reading them whole.
+function hashHead(file, bytes = HEAD_BYTES) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const n = fs.readSync(fd, buf, 0, bytes, 0);
+    return crypto.createHash('sha256').update(buf.subarray(0, n)).digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Only files that share a size can be duplicates, so hash just those: first their first 64 KB, then the
+// whole file only for those that still match. Duplicates are still decided by the full SHA-256.
 function findDuplicates(files) {
   const bySize = new Map();
   for (const f of files) {
@@ -72,9 +108,21 @@ function findDuplicates(files) {
   const byHash = new Map();
   for (const group of bySize.values()) {
     if (group.length < 2) continue;
+    const byHead = new Map();
     for (const f of group) {
+      let head;
       try {
-        f.sha256 = hashFile(f.path);
+        head = cachedHash(f, 'head', hashHead);
+      } catch {
+        continue;
+      }
+      if (!byHead.has(head)) byHead.set(head, []);
+      byHead.get(head).push(f);
+    }
+    for (const f of [...byHead.values()].filter((g) => g.length > 1).flat()) {
+      try {
+        // A file of 64 KB or less was read whole for its head hash, so that hash is already the full one.
+        f.sha256 = f.size <= HEAD_BYTES ? cachedHash(f, 'head', hashHead) : cachedHash(f, 'full', hashFile);
       } catch {
         continue;
       }

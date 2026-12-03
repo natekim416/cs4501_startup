@@ -104,4 +104,12 @@ function makePdf(file, pages) {
   return write(file, out);
 }
 
-module.exports = { DAY, tmp, write, age, git, gitCommitAll, makeJsProject, makePyProject, makePdf, LOCKFILES };
+// The request to Claude is content blocks (cached system prompt, cached folder context, then this part).
+// These read it back as text, or the part's JSON, the way Claude sees it.
+const textOf = (c) => (typeof c === 'string' ? c : (c || []).map((b) => b.text || '').join('\n'));
+const sentSystem = (req) => textOf(req.system);
+// Every turn's text (a retry adds Claude's last plan and then the checker's errors).
+const sentUser = (req) => req.messages.map((m) => textOf(m.content)).join('\n');
+const sentPart = (req) => JSON.parse(textOf(req.messages[0].content).split('(file names and metadata only):\n')[1].split('\n\n')[0]);
+
+module.exports = { DAY, tmp, write, age, git, gitCommitAll, makeJsProject, makePyProject, makePdf, LOCKFILES, sentSystem, sentUser, sentPart };

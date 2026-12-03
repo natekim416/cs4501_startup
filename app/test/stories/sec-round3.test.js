@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { tmp, write, makeJsProject } = require('./helpers');
+const { tmp, write, makeJsProject, sentPart } = require('./helpers');
 const { Engine } = require('../../backend/engine');
 const { validate } = require('../../backend/validator');
 
@@ -59,8 +59,9 @@ test('R3-3 a batched plan over 500 actions keeps the first 500 and says so, inst
   const root = tmp();
   for (let i = 0; i < 1300; i++) write(path.join(root, `f${String(i).padStart(4, '0')}.pdf`), `x${i}`);
   const client = { beta: { messages: { create: async (req) => {
-    const snap = JSON.parse(req.messages[0].content.split('(file names and metadata only):\n')[1].split('\n\n')[0]);
-    const actions = snap.files.map((f, i) => act({ id: `m${i}`, op: 'rename', path: f.path, dest: f.path.replace(/\.pdf$/, '-renamed.pdf') }));
+    // Files are rows [id, relative path, ...]; Claude names a file by id and a new name by relative path.
+    const snap = sentPart(req);
+    const actions = snap.files.map(([id, rel], i) => act({ id: `m${i}`, op: 'rename', path: id, dest: rel.replace(/\.pdf$/, '-renamed.pdf') }));
     return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ summary: 's', questions: [], actions }) }] };
   } } } };
   const engine = new Engine({ dataDir: tmp(), apiKey: '', home: tmp(), trashDir: tmp(), llmClient: client });
