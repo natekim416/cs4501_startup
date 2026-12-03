@@ -532,6 +532,8 @@ function mergeBatchPlans(results) {
   return { actions, questions: mergeQuestions(questions) };
 }
 
+const stepKey = (a) => (a && a.op && a.path ? `${a.op}|${a.path}` : JSON.stringify(a));
+
 // Each part asks on its own, so the same question ("Duplicates": remove or leave?) came back once per part.
 // Questions with the same memo and the same options become one; answering it applies every part's choice.
 function mergeQuestions(questions) {
@@ -550,11 +552,20 @@ function mergeQuestions(questions) {
     for (const c of Array.isArray(q.if_chosen) ? q.if_chosen : []) {
       if (!c || typeof c !== 'object') continue;
       const same = (into.if_chosen || []).find((x) => x && x.option === c.option);
-      if (same) same.actions.push(...(c.actions || []));
-      else (into.if_chosen = into.if_chosen || []).push({ ...c, actions: [...(c.actions || [])] });
+      // Each part's option creates its own folders, so the same step (e.g. "mkdir Archive") appears once
+      // per part: keep it once, or the checker refuses the answer as a duplicate step (review R3 #1).
+      if (same) {
+        const have = new Set(same.actions.map(stepKey));
+        for (const a of c.actions || []) if (!have.has(stepKey(a))) {
+          have.add(stepKey(a));
+          same.actions.push(a);
+        }
+      } else (into.if_chosen = into.if_chosen || []).push({ ...c, actions: [...(c.actions || [])] });
     }
+    into.mergedParts = (into.mergedParts || 1) + 1;
   }
-  return out;
+  // The text came from the first part; say the answer covers the others too (review R3 #2).
+  return out.map((q) => (q.mergedParts > 1 ? (({ mergedParts, ...rest }) => ({ ...rest, text: `${rest.text} (This also covers the same question in ${mergedParts - 1} other part${mergedParts === 2 ? '' : 's'} of this folder.)` }))(q) : q));
 }
 
 module.exports = { makeClient, localModeNotice, batches, mergeBatchPlans, MAX_FILES_IN_PROMPT, makePlan, demoPlan, PLAN_SCHEMA, MODEL, buildRequest, expandRefs, fileRefs, SYSTEM };

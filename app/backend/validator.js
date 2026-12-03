@@ -27,6 +27,7 @@ function inside(child, root) {
 // caches / dev: what the engine already measured, so checking a plan doesn't walk the caches or re-measure
 // build folders. freshHash: execute() sets it so duplicates are compared by re-reading both files right then.
 function validate(plan, { scan, findings, profile, now, named, home, condaExports, trashDir, xcode = [], docker = [], ml = [], caches = null, dev = null, freshHash = false }) {
+  projectDirs.clear(); // project answers last for one check only
   const errors = [];
   const warnings = [];
   const needsApproval = [];
@@ -177,7 +178,9 @@ function validate(plan, { scan, findings, profile, now, named, home, condaExport
       files.delete(src);
       removed.set(src, keep);
       bytesFreed += sizes.get(src) || 0;
-      if (zone === 'ask') needsApproval.push(id);
+      // A copy inside a project (package.json, Makefile, ...) may be one the project needs, so it starts
+      // unchecked whatever the zone; the user decides (review R3 #3, backing up the prompt's rule in code).
+      if (zone === 'ask' || inProject(src, scan.root)) needsApproval.push(id);
     } else if (a.op === 'delete_rebuildable') {
       if (!inside(src, scan.root)) return fail(`${src} is outside the folder being cleaned.`);
       if (!proofs.has(src)) proofs.set(src, rebuildProof(src, { now, named, home, condaExports }));
@@ -233,6 +236,29 @@ function result(ok, errors, warnings = [], needsApproval = [], strange = [], byt
 // Older callers may pass a profile without US-04's protections.
 function protectedBy(profile, target, root) {
   return typeof profile.protectedBy === 'function' ? profile.protectedBy(target, root) : null;
+}
+
+const PROJECT_MARKERS = ['package.json', 'pyproject.toml', 'requirements.txt', 'setup.py', 'Cargo.toml', 'go.mod', 'Makefile', 'CMakeLists.txt', 'pom.xml', 'build.gradle', 'Gemfile', 'composer.json', 'Package.swift', 'Podfile', '.git'];
+const projectDirs = new Map();
+// True if a folder between the file and the scanned folder (inclusive) looks like a code project.
+function inProject(file, root) {
+  const top = path.resolve(root);
+  for (let dir = path.dirname(path.resolve(file)); dir.startsWith(top); dir = path.dirname(dir)) {
+    if (!projectDirs.has(dir)) {
+      let hit = PROJECT_MARKERS.some((m) => fs.existsSync(path.join(dir, m)));
+      if (!hit) {
+        try {
+          hit = fs.readdirSync(dir).some((n) => n.endsWith('.xcodeproj') || n.endsWith('.sln'));
+        } catch {
+          hit = false;
+        }
+      }
+      projectDirs.set(dir, hit);
+    }
+    if (projectDirs.get(dir)) return true;
+    if (dir === top || dir === path.dirname(dir)) break;
+  }
+  return false;
 }
 
 function sameContent(a, b) {

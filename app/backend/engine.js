@@ -698,6 +698,9 @@ class Engine {
       const addedIds = new Set(added.map((a) => a.id));
       const addedFiles = new Set(added.filter((a) => a.op !== 'mkdir').map((a) => a.path));
       const kept = current.filter((a) => !addedIds.has(a.id) && (a.op === 'mkdir' || !addedFiles.has(a.path)));
+      // A folder the plan already creates isn't created twice (the checker would refuse the whole answer).
+      const making = new Set(kept.filter((a) => a.op === 'mkdir').map((a) => path.resolve(a.path)));
+      for (let i = added.length - 1; i >= 0; i--) if (added[i].op === 'mkdir' && making.has(path.resolve(added[i].path))) added.splice(i, 1);
       const replaced = current.length - kept.length;
       const steps = (n) => `${n} step${n === 1 ? '' : 's'}`;
       const preset = {

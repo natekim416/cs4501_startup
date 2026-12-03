@@ -834,3 +834,49 @@ test('QUESTIONS failed parts are reported in one line, not one bubble each', () 
   const merged = mergeBatchPlans([{ ok: true, actions: [], questions: [] }, { ok: false, actions: [] }, { ok: false, actions: [] }]);
   assert.deepStrictEqual(merged.questions.map((q) => q.text), ["I couldn't make a safe plan for parts 2, 3 of this folder, so I left them out. The rest is ready."]);
 });
+
+test('REVIEW-R3-1 a merged answer whose parts each create the same folder applies instantly, once, and the files land there', async () => {
+  const root = tmp();
+  for (let i = 0; i < 900; i++) fs.writeFileSync(path.join(root, `d${String(i).padStart(3, '0')}.txt`), `x${i}`);
+  let calls = 0;
+  const client = { beta: { messages: { create: async (req) => {
+    calls += 1;
+    const first = sentPart(req).files[0][0];
+    const plan = { summary: 's', actions: [], moves: [], questions: [{ text: `Archive old draft ${first}?`, memo: 'Old drafts', options: ['Archive them', 'Leave them'],
+      if_chosen: [{ option: 'Archive them', actions: [{ id: 'q1', op: 'mkdir', path: 'Archive', dest: '', keep: '', reason: 'r' }], moves: [{ files: [first], dest: 'Archive', reason: 'old' }] }, { option: 'Leave them', actions: [], moves: [] }] }] };
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(plan) }] };
+  } } } };
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client, home: tmp(), trashDir: tmp() });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  const plan = await engine.plan('organize');
+  const q = plan.questions.filter((x) => x.memo === 'Old drafts');
+  assert.strictEqual(q.length, 1);
+  assert.match(q[0].text, /also covers the same question in 2 other parts/);
+  const next = await engine.answer(q[0].text, 'Archive them');
+  assert.strictEqual(calls, 3, 'answered without asking Claude again');
+  assert.strictEqual(next.actions.filter((a) => a.op === 'mkdir').length, 1);
+  const run = engine.execute(next.planId, next.actions.map((a) => a.id));
+  assert.ok(run.ok);
+  assert.strictEqual(fs.readdirSync(path.join(root, 'Archive')).length, 3);
+});
+
+test('REVIEW-R3-3 a duplicate inside a project folder starts unchecked; one in a plain folder does not', () => {
+  const { validate } = require('../backend/validator');
+  const { scan } = require('../backend/scanner');
+  const { Profile } = require('../backend/profile');
+  const root = tmp();
+  const proj = path.join(root, 'tool');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(proj, 'Makefile'), 'all:');
+  for (const p of [path.join(proj, 'config.json'), path.join(proj, 'config copy.json'), path.join(root, 'a.txt'), path.join(root, 'a copy.txt')]) fs.writeFileSync(p, p.includes('config') ? '{}' : 'same');
+  const profile = new Profile(path.join(tmp(), 'p.json'));
+  profile.setZone(root, 'free');
+  const plan = { actions: [
+    { id: 'p', op: 'trash_duplicate', path: path.join(proj, 'config copy.json'), keep: path.join(proj, 'config.json'), dest: '', reason: 'dup' },
+    { id: 'q', op: 'trash_duplicate', path: path.join(root, 'a copy.txt'), keep: path.join(root, 'a.txt'), dest: '', reason: 'dup' },
+  ] };
+  const check = validate(plan, { scan: scan(root), findings: [], profile });
+  assert.ok(check.ok);
+  assert.deepStrictEqual(check.needsApproval, ['p']);
+});
