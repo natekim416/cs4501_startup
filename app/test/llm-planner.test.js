@@ -129,3 +129,44 @@ test('LLM-7 Claude is told each project\'s course, how long since it changed, an
   const hack = sent.projects.find((p) => p.name === 'hoohacks-2026');
   assert.strictEqual(hack.uncommitted, true);
 });
+
+test('LLM-ANSWER an answer is applied from if_chosen without asking Claude again, and still checked', async () => {
+  const root = tmp();
+  for (const n of ['a.txt', 'b.txt']) fs.writeFileSync(path.join(root, n), n);
+  const notes = path.join(root, 'Notes');
+  const plan = {
+    summary: 's',
+    actions: [{ id: 'm1', op: 'mkdir', path: notes, dest: '', keep: '', reason: 'folder' }, { id: 'a1', op: 'move', path: path.join(root, 'a.txt'), dest: notes, keep: '', reason: 'note' }],
+    questions: [{ text: 'Move b.txt too?', memo: 'b.txt', options: ['Yes', 'No'], if_chosen: [
+      { option: 'Yes', actions: [{ id: 'b1', op: 'move', path: path.join(root, 'b.txt'), dest: notes, keep: '', reason: 'note' }] },
+      { option: 'No', actions: [] },
+    ] }],
+  };
+  const client = fakeClient([plan]);
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  await engine.plan('organize');
+  const next = await engine.answer('Move b.txt too?', 'Yes');
+  assert.strictEqual(client.requests.length, 1, 'the answer must not call Claude again');
+  assert.deepStrictEqual(next.actions.map((a) => a.id), ['m1', 'a1', 'b1']);
+  assert.strictEqual(next.questions.length, 0);
+  assert.ok(engine.profile.data.preferences.includes('b.txt: Yes'));
+});
+
+test('LLM-ANSWER-UNSAFE an if_chosen action that fails the checker falls back to asking Claude', async () => {
+  const root = tmp();
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a');
+  const outside = path.join(tmp(), 'elsewhere');
+  const plan = { summary: 's', actions: [], questions: [{ text: 'Move it?', memo: 'a.txt', options: ['Yes'], if_chosen: [
+    { option: 'Yes', actions: [{ id: 'x1', op: 'move', path: path.join(root, 'a.txt'), dest: outside, keep: '', reason: 'away' }] },
+  ] }] };
+  const client = fakeClient([plan, { summary: 'redo', actions: [], questions: [] }]);
+  const engine = new Engine({ dataDir: tmp(), apiKey: 'test', llmClient: client });
+  engine.profile.setZone(root, 'free');
+  engine.scanFolder(root);
+  await engine.plan('organize');
+  const next = await engine.answer('Move it?', 'Yes');
+  assert.strictEqual(client.requests.length, 2, 'an unsafe preset is never used; Claude plans again');
+  assert.ok(!next.actions.some((a) => a.id === 'x1'));
+});

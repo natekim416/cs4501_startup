@@ -238,7 +238,9 @@ class Engine {
   }
 
   // Plans, validates, and feeds errors back to the planner until the plan passes or attempts run out.
-  async plan(request, onAttempt = () => {}) {
+  // preset: a plan already made (an answer applied to the last plan). It is checked like any other plan;
+  // only if it fails does Claude get asked again.
+  async plan(request, onAttempt = () => {}, { preset = null } = {}) {
     if (!this.folder) throw new Error('Pick a folder first.');
     const started = Date.now();
     this.lastPlan = null;
@@ -312,7 +314,14 @@ class Engine {
       plan = { summary: `I planned this folder in ${groups.length} parts of up to ${MAX_FILES_IN_PROMPT} files.`, actions: merged.actions, questions: merged.questions };
       check = validate(plan, ctx);
     } else {
-      ({ plan, check, attempts } = await this.attemptPlan(request, ctx, onAttempt));
+      const presetCheck = preset && validate(preset, ctx);
+      if (presetCheck && presetCheck.ok) {
+        const attempt = { attempt: 1, ok: true, errors: [], applied: true };
+        onAttempt(attempt);
+        ({ plan, check, attempts } = { plan: preset, check: presetCheck, attempts: [attempt] });
+      } else {
+        ({ plan, check, attempts } = await this.attemptPlan(request, ctx, onAttempt));
+      }
     }
 
     const questions = Array.isArray(plan.questions)
@@ -517,6 +526,21 @@ class Engine {
     if (memo) for (const old of this.profile.data.preferences.filter((p) => p.startsWith(`${memo}: `))) this.profile.forget(old);
     this.profile.remember(`${memo || question.replace(/\?$/, '')}: ${choice}`);
     const request = this.lastPlan ? this.lastPlan.request : '';
+    // Claude already said what each option adds, so apply the choice to the current plan instead of
+    // re-planning from scratch. The result goes through the same checks; a failure falls back to re-planning.
+    const chosen = asked && Array.isArray(asked.if_chosen) && asked.if_chosen.find((c) => c && c.option === choice && Array.isArray(c.actions));
+    if (chosen) {
+      const prev = this.lastPlan.plan;
+      const current = (prev.actions || []).filter((a) => a && typeof a === 'object').map(({ checked, note, ...a }) => a);
+      const ids = new Set(current.map((a) => a.id));
+      const added = chosen.actions.filter((a) => a && typeof a === 'object' && !ids.has(a.id));
+      const preset = {
+        summary: added.length ? `Got it: ${choice}. Added ${added.length} step${added.length === 1 ? '' : 's'} to the plan.` : `Got it: ${choice}. The plan stays the same.`,
+        actions: [...current, ...added],
+        questions: (prev.questions || []).filter((q) => q !== asked),
+      };
+      return this.plan(request, onAttempt, { preset });
+    }
     return this.plan(`${request} (User answered "${question}" with "${choice}")`, onAttempt);
   }
 
