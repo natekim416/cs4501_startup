@@ -406,12 +406,12 @@ class Engine {
       if (results.every((r) => r.thrown || r.skipped)) throw results[0].thrown || new Error('Nothing was planned.');
       const merged = mergeBatchPlans(results);
       if ((skipped || results.some((r) => r.truncated)) && merged.actions.length <= MAX_ACTIONS_PER_PLAN) {
-        merged.questions.push({ text: `This folder needs more changes than fit in one plan, so this plan has the first ${merged.actions.length}. Approve it, then ask again for the rest.`, options: ['OK'] });
+        merged.questions.push({ text: `This folder needs more changes than fit in one plan, so this plan has the first ${merged.actions.length}. Approve it, then ask again for the rest.`, options: ['OK'], info: true });
       }
       // One plan is capped at 500 actions; keep the first 500 and say so, rather than drop it all (round 3 F3).
       if (merged.actions.length > MAX_ACTIONS_PER_PLAN) {
         merged.actions = merged.actions.slice(0, MAX_ACTIONS_PER_PLAN);
-        merged.questions.push({ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'] });
+        merged.questions.push({ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'], info: true });
       }
       // A big folder's reply is short bullets by kind of step, like a single plan's (each part's own summary would repeat).
       const WORDS = { mkdir: 'new folders', move: 'files to move', rename: 'files to rename', trash_duplicate: 'duplicate copies to the Trash', quarantine: 'risky files to quarantine', delete_rebuildable: 'build folders to delete (rebuildable)', clear_cache: 'caches to clear', delete_from_trash: 'Trash items to delete for good', remove_simulator: 'simulators to remove', remove_docker: 'Docker items to remove' };
@@ -423,9 +423,9 @@ class Engine {
       ({ plan, check, attempts } = await this.attemptPlan(request, ctx, onAttempt));
     }
 
-    const tooMany = plan.truncatedFrom ? [{ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'] }] : [];
+    const tooMany = plan.truncatedFrom ? [{ text: `This folder needs more than ${MAX_ACTIONS_PER_PLAN} changes, so this plan has the first ${MAX_ACTIONS_PER_PLAN}. Approve it, then ask again for the rest.`, options: ['OK'], info: true }] : [];
     const questions = Array.isArray(plan.questions)
-      ? plan.questions.filter((q) => q && typeof q.text === 'string' && Array.isArray(q.options)).map((q) => ({ text: q.text, options: q.options.filter((o) => typeof o === 'string'), ...(typeof q.memo === 'string' ? { memo: q.memo } : {}) }))
+      ? plan.questions.filter((q) => q && typeof q.text === 'string' && Array.isArray(q.options)).map((q) => ({ text: q.text, options: q.options.filter((o) => typeof o === 'string'), ...(typeof q.memo === 'string' ? { memo: q.memo } : {}), ...(q.info === true ? { info: true } : {}) }))
       : [];
     questions.push(...tooMany);
     if (!check.ok) {

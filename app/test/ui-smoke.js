@@ -396,6 +396,28 @@ const STEPS = [
     await __t.waitFor(() => mode() === 'NAME' && !document.body.classList.contains('busy'), 'back to name');
     if (await saved()) throw new Error('still saved on');
     return 'ok';`],
+  // A plan capped at 500 changes ends with a notice. OK on it acknowledges it; it must not retire the plan.
+  ['OK on the "more than 500 changes" notice keeps the plan approvable, and APPROVE runs it', async ({ win, base }) => {
+    const big = path.join(base, 'Big');
+    fs.mkdirSync(big);
+    for (let i = 0; i < 600; i++) fs.writeFileSync(path.join(big, `Screenshot ${i}.png`), `x${i}`);
+    return page(win, `
+      await window.api.setZone(${JSON.stringify(big)}, 'free');
+      await useFolder(${JSON.stringify(big)});
+      const before = __t.liveCards().at(-1);
+      await sendRequest('Organize everything');
+      const card = await __t.waitFor(() => __t.liveCards().at(-1) !== before && __t.liveCards().at(-1), 'plan card');
+      const q = await __t.waitFor(() => [...document.querySelectorAll('.question')].find((b) => /more than 500 changes/.test(b.textContent)), 'cap notice');
+      [...q.querySelectorAll('button')].find((b) => b.textContent === 'OK').click();
+      await __t.sleep(300);
+      if (card.classList.contains('stale')) throw new Error('OK retired the plan');
+      const approve = card.querySelector('.btn-primary');
+      if (approve.disabled) throw new Error('APPROVE is disabled after OK');
+      const done = (__t.botText().match(/Done! /g) || []).length;
+      approve.click();
+      await __t.waitFor(() => (__t.botText().match(/Done! /g) || []).length > done, 'Done message', 30000);
+      return 'notice acknowledged, plan ran';`);
+  }],
   // Last, so a failure can't strand the other steps on a foreign page. Red-team F15.
   ['SEC: the window cannot be navigated to another page or open new windows, so no other page gets the app API', async ({ win, base }) => {
     const evil = path.join(base, 'evil.html');

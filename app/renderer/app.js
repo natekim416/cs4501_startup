@@ -413,6 +413,13 @@ function askQuestion(q) {
           if (isBusy()) return;
           options.querySelectorAll('button').forEach((b) => (b.disabled = true));
           userSay(choice);
+          // A notice about the plan above ("it has the first 500 changes", "part 3 was left out"): OK just
+          // acknowledges it, and the plan stays ready to approve.
+          if (choice === 'OK' && q.info) {
+            if (!state.currentCard) return botSay('That plan is out of date. Ask me again for a fresh one.');
+            state.currentCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return botSay('Okay. The plan above is ready: press APPROVE when you want to run it.');
+          }
           if (choice === 'Cancel' || choice === 'OK') {
             retirePlans();
             return botSay('Okay, nothing changed.');

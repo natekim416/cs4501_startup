@@ -527,7 +527,7 @@ function mergeBatchPlans(results) {
   // No raw checker text here: it can carry full paths (round 3 F6). The Safety Log has the details.
   if (failed.length) {
     const parts = failed.length === 1 ? `part ${failed[0]}` : `parts ${failed.join(', ')}`;
-    questions.push({ text: `I couldn't make a safe plan for ${parts} of this folder, so I left ${failed.length === 1 ? 'it' : 'them'} out. The rest is ready.`, options: ['OK'] });
+    questions.push({ text: `I couldn't make a safe plan for ${parts} of this folder, so I left ${failed.length === 1 ? 'it' : 'them'} out. The rest is ready.`, options: ['OK'], info: true });
   }
   return { actions, questions: mergeQuestions(questions) };
 }
