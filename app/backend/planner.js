@@ -7,7 +7,8 @@ const { projectInfo } = require('./devclutter');
 const { courseCodes } = require('./intent');
 
 const MODEL = 'claude-opus-5-5';
-const MAX_FILES_IN_PROMPT = 400;
+// Smaller parts answer much faster, and the engine plans several at once (speed fix).
+const MAX_FILES_IN_PROMPT = 50;
 
 const PLAN_SCHEMA = {
   type: 'object',
@@ -67,7 +68,7 @@ Actions (all paths absolute; use "" for fields an op does not use):
 - remove_simulator: remove the simulator runtime "path" (an id like simulator:com.apple.CoreSimulator.SimRuntime.iOS-16-0) and its devices. Only for simulator runtimes listed in xcode_items, and only if the user asks about Xcode or simulators, or wants as much space as possible.
 
 Rules:
-- Every action needs a short, plain-English "reason".
+- Every action needs a short, plain-English "reason" of at most 10 words.
 - Write "summary" as short bullet points, never a paragraph. First line: "Frees about <size>:". Then one "- " bullet per kind of thing removed, at most 10 words each, size first (e.g. "- 775 MB: npm cache (re-downloads when needed)"). If anything is left alone or worth checking, add a line "Left alone:" or "Check yourself:" followed by the same kind of short bullets. Put each bullet on its own line. No full sentences of explanation; the plan card shows the details.
 - Only put new folders and moved files inside the allowed destination roots.
 - Never act on files in "never" zones. Files in "ask" zones are allowed but the user will be asked.
@@ -109,7 +110,7 @@ function summarizeScan(scan, findings, profile, dev = [], caches = [], trashItem
     rebuildable_items: dev.filter((d) => d.label === 'rebuildable').map((d) => ({ path: d.path, project: path.basename(d.project), bytes: d.bytes, how: d.reason, ...describeProject(d.project) })),
     projects: [...new Set(dev.map((d) => d.project))].map((p) => ({ name: path.basename(p), ...describeProject(p) })),
     package_caches: caches.map((c) => ({ path: c.path, bytes: c.bytes, how: c.reason })),
-    trash_items: trashItems.slice(0, MAX_FILES_IN_PROMPT).map((t) => ({ path: t.path, bytes: t.bytes })),
+    trash_items: trashItems.slice(0, 400).map((t) => ({ path: t.path, bytes: t.bytes })),
     ml_models: ml.filter((x) => x.offered).map((x) => ({ path: x.path, model: x.model, bytes: x.bytes, last_used_days: x.days, how: x.reason })),
     docker_items: docker.map((d) => ({ path: d.path, name: d.name, bytes: d.bytes, how: d.reason })),
     xcode_items: xcode.map((x) => ({ path: x.path, kind: x.type === 'simulator' ? 'simulator runtime' : 'Xcode DerivedData', bytes: x.bytes, how: x.reason })),
@@ -121,7 +122,7 @@ function summarizeScan(scan, findings, profile, dev = [], caches = [], trashItem
   };
 }
 
-async function llmPlan({ request, scan, dev, caches, trashItems = [], xcode = [], docker = [], ml = [], findings, profile, previous, apiKey, client = new Anthropic({ apiKey, timeout: 60000, maxRetries: 1 }) }) {
+async function llmPlan({ request, scan, dev, caches, trashItems = [], xcode = [], docker = [], ml = [], findings, profile, previous, apiKey, client = new Anthropic({ apiKey, timeout: 140000, maxRetries: 1 }) }) {
   let content = `User request: ${request}\n\nFolder snapshot (file names and metadata only):\n${JSON.stringify(summarizeScan(scan, findings, profile, dev, caches, trashItems, xcode, docker, ml))}`;
   if (previous) {
     content += `\n\nYour previous plan FAILED validation:\n${previous.errors.map((e) => `- ${e.action ? `[${e.action}] ` : ''}${e.message}`).join('\n')}\n\nPrevious plan:\n${JSON.stringify(previous.plan)}\n\nReturn a corrected full plan.`;
@@ -133,7 +134,7 @@ async function llmPlan({ request, scan, dev, caches, trashItems = [], xcode = []
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: PLAN_SCHEMA } },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: PLAN_SCHEMA } },
       system: SYSTEM,
       messages: [{ role: 'user', content }],
     });
@@ -376,6 +377,8 @@ function mergeBatchPlans(results) {
         if (key) seen.add(key);
         actions.push(a);
       }
+      // A part's own questions (look-alike versions and the like) are kept, not dropped.
+      questions.push(...(r.questions || []));
     }
     // No raw checker text here: it can carry full paths (round 3 F6). The Safety Log has the details.
     else questions.push({ text: `I couldn't make a safe plan for part ${i + 1} of this folder, so I left it out. The rest is ready.`, options: ['OK'] });

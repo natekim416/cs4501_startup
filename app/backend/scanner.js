@@ -61,7 +61,30 @@ function hashFile(file) {
   return hash.digest('hex');
 }
 
-// Only files that share a size can be duplicates, so hash just those.
+// Speed: a file whose path, size and modified time haven't changed keeps its hash between scans, so asking
+// again (or answering a question) doesn't re-read every large file. Any change to the file means a new key.
+const hashCache = new Map();
+const cacheKey = (f) => `${f.path}|${f.size}|${f.modified}`;
+function cachedHash(f, fn, prefix) {
+  const key = `${prefix}|${cacheKey(f)}`;
+  if (!hashCache.has(key)) hashCache.set(key, fn(f.path));
+  return hashCache.get(key);
+}
+
+// The first 64 KB is enough to tell most same-size files apart without reading them whole.
+function hashHead(file, bytes = 65536) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const n = fs.readSync(fd, buf, 0, bytes, 0);
+    return crypto.createHash('sha256').update(buf.subarray(0, n)).digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Only files that share a size can be duplicates, so hash just those: first their first 64 KB, then the
+// whole file only for those that still match. Duplicates are still decided by the full SHA-256.
 function findDuplicates(files) {
   const bySize = new Map();
   for (const f of files) {
@@ -72,9 +95,20 @@ function findDuplicates(files) {
   const byHash = new Map();
   for (const group of bySize.values()) {
     if (group.length < 2) continue;
+    const byHead = new Map();
     for (const f of group) {
+      let head;
       try {
-        f.sha256 = hashFile(f.path);
+        head = cachedHash(f, hashHead, 'head');
+      } catch {
+        continue;
+      }
+      if (!byHead.has(head)) byHead.set(head, []);
+      byHead.get(head).push(f);
+    }
+    for (const f of [...byHead.values()].filter((g) => g.length > 1).flat()) {
+      try {
+        f.sha256 = cachedHash(f, hashFile, 'full');
       } catch {
         continue;
       }

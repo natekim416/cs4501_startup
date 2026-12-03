@@ -63,7 +63,7 @@ const MAX_ACTIONS_PER_PLAN = 500;
 const MAX_FIRST_PAGES = 400;
 
 class Engine {
-  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 90000, dockerRun = null, readPdfPages = readFirstPages } = {}) {
+  constructor({ dataDir = path.join(os.homedir(), '.cleanasaurus'), apiKey = process.env.ANTHROPIC_API_KEY, diskFree = diskFreeBytes, llmClient = null, home = os.homedir(), condaRun, trashDir = null, xcodeRun = null , planTimeoutMs = 150000, dockerRun = null, readPdfPages = readFirstPages } = {}) {
     this.planTimeoutMs = planTimeoutMs;
     // US-23: reads page 1 of PDFs in opted-in folders. Tests pass a fake. Results are kept per file, so a
     // rescan doesn't reopen a PDF that hasn't changed.
@@ -292,9 +292,11 @@ class Engine {
     if (this.mode === 'llm' && this.snapshot.files.length > MAX_FILES_IN_PROMPT) {
       // US-22: a big folder goes to Claude in batches; each batch is planned and checked on its own, then
       // the merged plan is checked once more against the whole folder below.
-      const results = [];
       const groups = batches(this.snapshot.files, MAX_FILES_IN_PROMPT);
-      for (const [n, group] of groups.entries()) {
+      // Speed: up to 8 parts are planned at the same time; results keep their part order.
+      const results = new Array(groups.length);
+      let nextPart = 0;
+      const planPart = async (n, group) => {
         const inBatch = new Set(group.map((f) => f.path));
         const scanPart = { ...this.snapshot, files: group, duplicates: this.snapshot.duplicates.filter((g) => g.files.every((f) => inBatch.has(f))) };
         // Mac-wide items (build folders, caches, Docker, models, Xcode, the Trash) go to the first batch only,
@@ -302,9 +304,20 @@ class Engine {
         const part = n === 0 ? { ...ctx, scan: scanPart } : { ...ctx, scan: scanPart, dev: [], caches: [], trashItems: [], xcode: [], docker: [], ml: [] };
         const r = await this.attemptPlan(request, part, onAttempt);
         attempts.push(...r.attempts.map((a) => ({ ...a, batch: n + 1 })));
-        const actions = (Array.isArray(r.plan.actions) ? r.plan.actions : []).filter((a) => a && typeof a === 'object').map((a) => ({ ...a, id: `b${n + 1}-${a.id}` }));
-        results.push({ ok: r.check.ok, actions, error: r.check.ok ? null : r.check.errors[0] && r.check.errors[0].message });
-      }
+        const prefix = (a) => ({ ...a, id: `b${n + 1}-${a.id}` });
+        const actions = (Array.isArray(r.plan.actions) ? r.plan.actions : []).filter((a) => a && typeof a === 'object').map(prefix);
+        // Answers apply instantly (if_chosen), so their actions get the same part prefix to keep ids unique.
+        const questions = (Array.isArray(r.plan.questions) ? r.plan.questions : []).filter((q) => q && typeof q === 'object')
+          .map((q) => (Array.isArray(q.if_chosen) ? { ...q, if_chosen: q.if_chosen.map((c) => (c && Array.isArray(c.actions) ? { ...c, actions: c.actions.filter((a) => a && typeof a === 'object').map(prefix) } : c)) } : q));
+        results[n] = { ok: r.check.ok, actions, questions, error: r.check.ok ? null : r.check.errors[0] && r.check.errors[0].message };
+      };
+      const worker = async () => {
+        while (nextPart < groups.length) {
+          const n = nextPart++;
+          await planPart(n, groups[n]);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(8, groups.length) }, worker));
       const merged = mergeBatchPlans(results);
       // One plan is capped at 500 actions; keep the first 500 and say so, rather than drop it all (round 3 F3).
       if (merged.actions.length > MAX_ACTIONS_PER_PLAN) {
